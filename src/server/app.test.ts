@@ -34,25 +34,28 @@ function setup(envExtra: Record<string, unknown> = {}) {
 }
 
 const BOOKING = (over: Record<string, unknown> = {}) => JSON.stringify({
-  nome: "Teste Aluna", telefone: "(81) 99999-8888",
-  aula_id: 1, professor_id: 1, data: nextWorkday(), hora: "08:00",
+  nome: "Teste Cliente", telefone: "(81) 99999-8888",
+  servico_id: 1, profissional_id: 1, data: nextWorkday(), hora: "08:00",
   termo_aceito: true, ...over,
 });
 
-test("API: seed do piloto carrega aulas, professores, produtos e pacotes", async () => {
+test("API: seed do piloto carrega serviços, profissionais, produtos e pacotes", async () => {
   const { req } = setup();
-  const { res, body } = await req("/api/public/aulas");
+  const { res, body } = await req("/api/public/servicos");
   assert.equal(res.status, 200);
-  assert.equal(body.aulas.length, 8);
-  const yoga = body.aulas.find((a: any) => a.name === "Yoga Flow");
-  assert.equal(yoga.price, 45);
-  assert.equal(yoga.capacidade, 15);
-  const prof = await req("/api/public/professores");
-  assert.equal(prof.body.professores.length, 4);
-  assert.ok(prof.body.professores.some((p: any) => p.name === "Camila Duarte"));
+  assert.equal(body.servicos.length, 8);
+  const mao = body.servicos.find((a: any) => a.name === "Mão");
+  assert.equal(mao.price, 35);
+  assert.equal(mao.duration, 45);
+  const along = body.servicos.find((a: any) => a.name === "Alongamento em gel");
+  assert.equal(along.duration, 120);
+  assert.equal(along.price, 120);
+  const prof = await req("/api/public/profissionais");
+  assert.equal(prof.body.profissionais.length, 3);
+  assert.ok(prof.body.profissionais.some((p: any) => p.name === "Juliana Rocha"));
   const pacotes = await req("/api/public/pacotes");
-  assert.equal(pacotes.body.pacotes.length, 4);
-  assert.equal(pacotes.body.pacotes[0].nome, "Pacote 4 aulas");
+  assert.equal(pacotes.body.pacotes.length, 3);
+  assert.equal(pacotes.body.pacotes[0].nome, "Pacote 4 mãos");
   const loja = await req("/api/public/loja");
   assert.equal(loja.body.pix.configurado, false);
 });
@@ -63,9 +66,9 @@ test("API: agendamento público cria AGD-N com termo e código", async () => {
   assert.equal(res.status, 201);
   assert.equal(body.identifier, "AGD-1");
   assert.equal(body.booking.status, "agendado");
-  assert.equal(body.total, 45);
+  assert.equal(body.total, 35);
   assert.equal(body.booking.start_time, "08:00");
-  assert.equal(body.booking.end_time, "09:00");
+  assert.equal(body.booking.end_time, "08:45");
   assert.equal(body.sinal_valor, 0);
   assert.equal(body.pix_payload, "");
   assert.equal(body.credito_origem, "avulso");
@@ -83,49 +86,67 @@ test("API: agendamento rejeita telefone sem DDD, termo não aceito e domingo fec
   const domingo = await req("/api/public/agendamentos", { method: "POST", body: BOOKING({ data: nextSunday() }) });
   assert.equal(domingo.res.status, 400);
   assert.ok(String(domingo.body.error).includes("não abre"));
-  const noAula = await req("/api/public/agendamentos", { method: "POST", body: BOOKING({ aula_id: 99 }) });
-  assert.equal(noAula.res.status, 400);
+  const noServico = await req("/api/public/agendamentos", { method: "POST", body: BOOKING({ servico_id: 99 }) });
+  assert.equal(noServico.res.status, 400);
 });
 
-test("API: disponibilidade lista horários com vagas; domingo vem vazio", async () => {
+test("API: disponibilidade lista horários; alongamento de 120 min não cabe perto do fechamento", async () => {
   const { req } = setup();
   const date = nextWorkday();
-  const { res, body } = await req(`/api/public/disponibilidade?aula_id=1&professor_id=1&data=${date}`);
+  const { res, body } = await req(`/api/public/disponibilidade?servico_id=1&profissional_id=1&data=${date}`);
   assert.equal(res.status, 200);
   assert.ok(body.horarios.some((h: any) => h.hora === "08:00"));
   assert.ok(body.horarios.some((h: any) => h.hora === "07:00"));
-  assert.equal(body.horarios.find((h: any) => h.hora === "08:00").vagas_restantes, 15);
-  assert.ok(!body.horarios.some((h: any) => h.hora === "20:30")); // 60 min não cabe antes das 21:00
-  const sunday = await req(`/api/public/disponibilidade?aula_id=1&professor_id=1&data=${nextSunday()}`);
+  assert.ok(!body.horarios.some((h: any) => h.hora === "20:30")); // 45 min não cabe antes das 21:00
+  const along = await req(`/api/public/disponibilidade?servico_id=5&profissional_id=2&data=${date}`);
+  assert.equal(along.res.status, 200);
+  assert.ok(!along.body.horarios.some((h: any) => h.hora === "19:30")); // 120 min não cabe
+  assert.ok(along.body.horarios.some((h: any) => h.hora === "08:00"));
+  const sunday = await req(`/api/public/disponibilidade?servico_id=1&profissional_id=1&data=${nextSunday()}`);
   assert.deepEqual(sunday.body.horarios, []);
 });
 
-test("API: capacidade da turma — 9ª reserva cai na lista de espera; cancelar promove", async () => {
+test("API: duração do serviço bloqueia horário sobreposto na mesma profissional", async () => {
   const { req } = setup();
   const date = nextWorkday();
-  const payload = (i: number) => JSON.stringify({
-    nome: `Aluna ${i}`, telefone: `(81) 99999-00${String(i).padStart(2, "0")}`,
-    aula_id: 2, professor_id: 2, data: date, hora: "08:00", termo_aceito: true,
+  // Alongamento 120 min com Fernanda (profissional 2) às 08:00 → ocupa até 10:00
+  const along = await req("/api/public/agendamentos", {
+    method: "POST",
+    body: JSON.stringify({
+      nome: "Cliente Along", telefone: "(81) 99999-0001",
+      servico_id: 5, profissional_id: 2, data: date, hora: "08:00", termo_aceito: true,
+    }),
   });
-  for (let i = 1; i <= 8; i++) {
-    const r = await req("/api/public/agendamentos", { method: "POST", body: payload(i) });
-    assert.equal(r.res.status, 201, `reserva ${i}`);
-    assert.equal(r.body.lista_espera, false);
-  }
-  const nona = await req("/api/public/agendamentos", { method: "POST", body: payload(9) });
-  assert.equal(nona.res.status, 201);
-  assert.equal(nona.body.lista_espera, true);
-  assert.equal(nona.body.identifier, "AGD-9");
-  // Cancelar uma das 8 promove a 9ª.
-  const cancel = await req("/api/public/agendamentos/AGD-1/cancelar", {
-    method: "POST", body: JSON.stringify({ telefone: "(81) 99999-0001" }),
+  assert.equal(along.res.status, 201);
+  assert.equal(along.body.booking.end_time, "10:00");
+  // Mesma profissional às 09:00 invade o alongamento
+  const conflito = await req("/api/public/agendamentos", {
+    method: "POST",
+    body: JSON.stringify({
+      nome: "Cliente Conflito", telefone: "(81) 99999-0002",
+      servico_id: 4, profissional_id: 2, data: date, hora: "09:00", termo_aceito: true,
+    }),
   });
-  assert.equal(cancel.res.status, 200);
-  const lista = await req(`/api/owner/agendamentos?data=${date}`);
-  const promovida = lista.body.agendamentos.find((b: any) => b.identifier === "AGD-9");
-  assert.equal(promovida.status, "agendado");
-  const cancelada = lista.body.agendamentos.find((b: any) => b.identifier === "AGD-1");
-  assert.equal(cancelada.status, "cancelado");
+  assert.equal(conflito.res.status, 400);
+  assert.ok(String(conflito.body.error).includes("indisponível"));
+  // Após o fim (10:00) libera
+  const depois = await req("/api/public/agendamentos", {
+    method: "POST",
+    body: JSON.stringify({
+      nome: "Cliente Depois", telefone: "(81) 99999-0003",
+      servico_id: 4, profissional_id: 2, data: date, hora: "10:00", termo_aceito: true,
+    }),
+  });
+  assert.equal(depois.res.status, 201);
+  // Outra profissional no mesmo horário continua livre
+  const outra = await req("/api/public/agendamentos", {
+    method: "POST",
+    body: JSON.stringify({
+      nome: "Cliente Outra", telefone: "(81) 99999-0004",
+      servico_id: 1, profissional_id: 1, data: date, hora: "08:00", termo_aceito: true,
+    }),
+  });
+  assert.equal(outra.res.status, 201);
 });
 
 test("API: filtro por tenant_id isola os dados", async () => {
@@ -134,25 +155,23 @@ test("API: filtro por tenant_id isola os dados", async () => {
   assert.equal(created.res.status, 201);
   const mine = await req("/api/owner/agendamentos");
   assert.equal(mine.body.agendamentos.length, 1);
-  const other = await req("/api/owner/agendamentos", undefined, { "x-facin-tenant": "outro-estudio" });
+  const other = await req("/api/owner/agendamentos", undefined, { "x-facin-tenant": "outra-manicure" });
   assert.equal(other.body.agendamentos.length, 0);
-  const svc = await req("/api/owner/aulas", {
+  const svc = await req("/api/owner/servicos", {
     method: "POST",
-    body: JSON.stringify({ name: "Aula da outra", duration: 30, price: 10, capacidade: 5 }),
-  }, { "x-facin-tenant": "outro-estudio" });
+    body: JSON.stringify({ name: "Serviço da outra", duration: 30, price: 10 }),
+  }, { "x-facin-tenant": "outra-manicure" });
   assert.equal(svc.res.status, 201);
-  const mineAulas = await req("/api/public/aulas");
-  assert.ok(!mineAulas.body.aulas.some((a: any) => a.name === "Aula da outra"));
+  const mineServicos = await req("/api/public/servicos");
+  assert.ok(!mineServicos.body.servicos.some((a: any) => a.name === "Serviço da outra"));
 });
 
 test("API: transições de status e conclusão com comissão travada", async () => {
   const { req } = setup();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   const id = created.body.booking.id as number;
-  // Pular direto para concluído é recusado.
   const skip = await req(`/api/owner/agendamentos/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: "concluido", forma_pagamento: "pix" }) });
   assert.equal(skip.res.status, 400);
-  // Confirmar, depois concluir sem forma de pagamento é recusado.
   const confirm = await req(`/api/owner/agendamentos/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: "confirmado" }) });
   assert.equal(confirm.res.status, 200);
   const noPay = await req(`/api/owner/agendamentos/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: "concluido" }) });
@@ -160,10 +179,9 @@ test("API: transições de status e conclusão com comissão travada", async () 
   const done = await req(`/api/owner/agendamentos/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: "concluido", forma_pagamento: "pix" }) });
   assert.equal(done.res.status, 200);
   assert.equal(done.body.booking.status, "concluido");
-  // Camila tem 30% de comissão sobre R$ 45 = R$ 13,50.
-  assert.equal(done.body.booking.comissao_valor, 13.5);
+  // Juliana tem 40% de comissão sobre R$ 35 = R$ 14,00
+  assert.equal(done.body.booking.comissao_valor, 14);
   assert.equal(done.body.booking.forma_pagamento, "pix");
-  // Terminal: não sai de concluído.
   const back = await req(`/api/owner/agendamentos/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: "confirmado" }) });
   assert.equal(back.res.status, 400);
 });
@@ -172,18 +190,18 @@ test("API: venda de produto baixa o estoque, nunca negativo", async () => {
   const { req } = setup();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   const id = created.body.booking.id as number;
-  const tooMuch = await req(`/api/owner/agendamentos/${id}/produtos`, { method: "POST", body: JSON.stringify({ produto_id: 1, quantidade: 13, forma_pagamento: "pix" }) });
+  const tooMuch = await req(`/api/owner/agendamentos/${id}/produtos`, { method: "POST", body: JSON.stringify({ produto_id: 1, quantidade: 25, forma_pagamento: "pix" }) });
   assert.equal(tooMuch.res.status, 409);
   const ok = await req(`/api/owner/agendamentos/${id}/produtos`, { method: "POST", body: JSON.stringify({ produto_id: 1, quantidade: 2, forma_pagamento: "pix" }) });
   assert.equal(ok.res.status, 201);
   const produtos = await req("/api/owner/produtos");
-  assert.equal(produtos.body.produtos.find((p: any) => p.id === 1).stock, 10);
+  assert.equal(produtos.body.produtos.find((p: any) => p.id === 1).stock, 22);
   const detalhe = await req(`/api/owner/agendamentos/${id}`);
   assert.equal(detalhe.body.produtos.length, 1);
   assert.equal(detalhe.body.produtos[0].quantidade, 2);
 });
 
-test("API: caixa do dia soma aulas concluídas por forma de pagamento", async () => {
+test("API: caixa do dia soma serviços concluídos por forma de pagamento", async () => {
   const { req } = setup();
   const date = nextWorkday();
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING({ data: date }) });
@@ -193,25 +211,23 @@ test("API: caixa do dia soma aulas concluídas por forma de pagamento", async ()
   assert.equal(before.body.total, 0);
   await req(`/api/owner/agendamentos/${id}/status`, { method: "PATCH", body: JSON.stringify({ status: "concluido", forma_pagamento: "pix" }) });
   const after = await req(`/api/owner/caixa?data=${date}`);
-  assert.equal(after.body.total, 45);
-  assert.equal(after.body.por_forma.pix, 45);
-  assert.equal(after.body.comissao_por_professor[0].comissao, 13.5);
-  assert.equal(after.body.comissao_por_professor[0].professor_name, "Camila Duarte");
+  assert.equal(after.body.total, 35);
+  assert.equal(after.body.por_forma.pix, 35);
+  assert.equal(after.body.comissao_por_profissional[0].comissao, 14);
+  assert.equal(after.body.comissao_por_profissional[0].profissional_name, "Juliana Rocha");
   const resumo = await req(`/api/owner/resumo?data=${date}`);
   assert.equal(resumo.body.total, 1);
-  assert.equal(resumo.body.receita, 45);
+  assert.equal(resumo.body.receita, 35);
 });
 
 test("API: privacidade e health respondem", async () => {
   const { req } = setup();
   const { res, body } = await req("/api/health");
   assert.equal(res.status, 200);
-  assert.equal(body.app, "facin-estudio");
+  assert.equal(body.app, "facin-manicure");
   const priv = await req("/privacidade");
   assert.equal(priv.res.status, 200);
 });
-
-// ── Guarda do dono (Cloudflare Access) ─────────────────────────────
 
 test("guarda: com AUD placeholder, /api/owner/* segue em modo piloto aberto", async () => {
   const { req } = setup({
@@ -220,7 +236,7 @@ test("guarda: com AUD placeholder, /api/owner/* segue em modo piloto aberto", as
   });
   const resumo = await req("/api/owner/resumo");
   assert.equal(resumo.res.status, 200);
-  const pub = await req("/api/public/aulas");
+  const pub = await req("/api/public/servicos");
   assert.equal(pub.res.status, 200);
 });
 
@@ -233,14 +249,14 @@ test("guarda: com Access configurado, /api/owner/* sem JWT é 401; rotas públic
   assert.equal(resumo.res.status, 401);
   const caixa = await req("/api/owner/caixa");
   assert.equal(caixa.res.status, 401);
-  const pub = await req("/api/public/aulas");
+  const pub = await req("/api/public/servicos");
   assert.equal(pub.res.status, 200);
-  assert.equal(pub.body.aulas.length, 8);
+  assert.equal(pub.body.servicos.length, 8);
   const health = await req("/api/health");
   assert.equal(health.res.status, 200);
 });
 
-test("guarda: sem Access configurado, rotas do dono seguem em modo piloto aberto", async () => {
+test("guarda: sem Access configurado, rotas da dona seguem em modo piloto aberto", async () => {
   const { req } = setup();
   const resumo = await req("/api/owner/resumo");
   assert.equal(resumo.res.status, 200);

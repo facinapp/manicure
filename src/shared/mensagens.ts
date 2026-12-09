@@ -1,8 +1,8 @@
 /**
  * Mensagens por WhatsApp — disparo manual via wa.me, sem API paga.
  *
- * O facin NÃO envia sozinho: o dono toca "Enviar no WhatsApp" e o WhatsApp
- * abre no celular dele, com a mensagem pronta, pelo número do estúdio.
+ * O facin NÃO envia sozinho: a dona toca "Enviar no WhatsApp" e o WhatsApp
+ * abre no celular dela, com a mensagem pronta, pelo número da manicure.
  * Funções puras, usadas pelo servidor e pelo painel.
  */
 import { digitsOnly } from "./format.ts";
@@ -12,7 +12,7 @@ export function primeiroNome(nome: string): string {
   return (nome ?? "").trim().split(/\s+/)[0] ?? "";
 }
 
-/** Troca {nome} pelo primeiro nome do aluno. Sem {nome}, devolve o texto. */
+/** Troca {nome} pelo primeiro nome da cliente. Sem {nome}, devolve o texto. */
 export function renderMensagem(template: string, nome: string): string {
   return (template ?? "").replace(/\{nome\}/g, primeiroNome(nome));
 }
@@ -42,22 +42,22 @@ export function formatDataBR(dateISO: string): string {
 }
 
 /**
- * Mensagem de CONFIRMAÇÃO que o dono envia ao aluno (1 toque no painel):
- * "sua aula está confirmada". O envio acontece no WhatsApp do celular
- * do dono, pelo número do estúdio — o app só deixa a mensagem pronta.
+ * Mensagem de CONFIRMAÇÃO que a dona envia à cliente (1 toque no painel):
+ * "seu horário está confirmado". O envio acontece no WhatsApp do celular
+ * da dona — o app só deixa a mensagem pronta.
  */
 export function confirmacaoDonoMessage(opts: {
   shopName: string;
   clientName: string;
-  className: string;
-  professorName: string;
-  date: string; // YYYY-MM-DD
-  startTime: string; // HH:MM
+  serviceName: string;
+  profissionalName: string;
+  date: string;
+  startTime: string;
 }): string {
   return (
-    `Olá, ${primeiroNome(opts.clientName)}! Sua aula na ${opts.shopName} está confirmada:\n` +
-    `${opts.className} com ${opts.professorName}, dia ${formatDataBR(opts.date)} às ${opts.startTime}.\n` +
-    `Te esperamos! Qualquer coisa, responde aqui.`
+    `Olá, ${primeiroNome(opts.clientName)}! Seu horário na ${opts.shopName} está confirmado:\n` +
+    `${opts.serviceName} com ${opts.profissionalName}, dia ${formatDataBR(opts.date)} às ${opts.startTime}.\n` +
+    `Te esperamos. Qualquer coisa, responde aqui.`
   );
 }
 
@@ -71,7 +71,7 @@ export function retornoMessage(opts: {
     ? `faz ${Math.round(opts.diasSemVisita / 30)} ${Math.round(opts.diasSemVisita / 30) === 1 ? "mês" : "meses"}`
     : `faz ${opts.diasSemVisita} dias`;
   return (
-    `Oi, ${primeiroNome(opts.clientName)}! Aqui é da ${opts.shopName} — ${dias} que você não aparece. ` +
-    `Que tal marcar uma aula essa semana?`
+    `Oi, ${primeiroNome(opts.clientName)}! Aqui é da ${opts.shopName} — ${dias} que você não vem fazer a unha. ` +
+    `Que tal marcar um horário essa semana?`
   );
 }
