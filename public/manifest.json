@@ -1,11 +1,11 @@
 {
-  "name": "Studio OS",
-  "short_name": "Studio",
-  "description": "Class schedule and bookings",
+  "name": "facin.app",
+  "short_name": "facin",
+  "description": "Agendamento para manicures e nail designers",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#4f7cac",
+  "background_color": "#F4F1EA",
+  "theme_color": "#12663D",
   "icons": [
     {
       "src": "/js/icon.svg",

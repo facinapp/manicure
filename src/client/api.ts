@@ -1,4 +1,4 @@
-/** Cliente HTTP mínimo do facin-estudio (fetch + JSON). */
+/** Cliente HTTP mínimo do facin-manicure (fetch + JSON). */
 
 const TOKEN_KEY = "facin_token";
 const TENANT_KEY = "facin_tenant";
@@ -43,18 +43,17 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   return data as T;
 }
 
-export interface Aula {
+export interface Servico {
   id: number;
   name: string;
   description: string;
   duration: number;
   price: number;
-  capacidade: number;
   color: string;
   category: string;
 }
 
-export interface Professor {
+export interface Profissional {
   id: number;
   name: string;
   title: string;
@@ -62,14 +61,15 @@ export interface Professor {
   comissao_percent?: number;
 }
 
-export interface Aluno {
+export interface Cliente {
   id: number;
   name: string;
   email: string;
   phone: string;
   nao_receber_whatsapp?: number;
-  assinante?: number;
-  assinatura_desde?: string;
+  cor_esmalte?: string;
+  preferencias?: string;
+  observacoes?: string;
 }
 
 export interface Produto {
@@ -85,7 +85,7 @@ export interface Produto {
 export interface Pacote {
   id: number;
   nome: string;
-  aulas_inclusas: number;
+  sessoes_inclusas: number;
   preco: number;
   validade_dias: number;
   ativo: number;
@@ -94,9 +94,9 @@ export interface Pacote {
 export interface Agendamento {
   id: number;
   identifier: string;
-  aluno_id: number;
-  aula_id: number;
-  professor_id: number;
+  cliente_id: number;
+  servico_id: number;
+  profissional_id: number;
   scheduled_date: string;
   start_time: string;
   end_time: string;
@@ -110,18 +110,18 @@ export interface Agendamento {
   credito_origem: string;
   sinal_valor: number;
   sinal_status: string;
-  aluno_name?: string;
-  aluno_phone?: string;
-  aula_name?: string;
-  professor_name?: string;
+  cliente_name?: string;
+  cliente_phone?: string;
+  servico_name?: string;
+  profissional_name?: string;
 }
 
 export interface FilaItem {
   id: number;
   agendamento_id: number;
   identifier: string;
-  aluno_name: string;
-  aluno_phone: string;
+  cliente_name: string;
+  cliente_phone: string;
   tipo: string;
   janela_min: number | null;
   mensagem: string;

@@ -5,11 +5,11 @@ import { Landing } from "./public/landing";
 import { Vitrine } from "./public/vitrine";
 import "./styles.css";
 
-// Superfícies (Fase 1 + 2 + 3):
-//   /          landing do estúdio (vitrine + agendamento)
+// Superfícies:
+//   /          landing da manicure (vitrine + agendamento)
 //   /agendar   agenda pública em 3 passos
-//   /p/<slug>  página pública de um estúdio (um link por empresa)
-//   /painel    painel do dono (PIN na primeira entrada; modo piloto aberto)
+//   /p/<slug>  página pública de uma manicure (um link por empresa)
+//   /painel    painel da dona (PIN na primeira entrada; modo piloto aberto)
 const path = window.location.pathname;
 if (path.startsWith("/agendar")) {
   render(<Agendar />, document.getElementById("app")!);
