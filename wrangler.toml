@@ -6,7 +6,7 @@ compatibility_flags = ["nodejs_compat"]
 [[d1_databases]]
 binding = "DB"
 database_name = "db-manicure"
-database_id = "PREENCHER_APOS_D1"
+database_id = "210ed7e8-0daf-4f68-9512-a99e67488904"
 
 # Staging (workers.dev) — piloto, sem dado real. As vars que precisam de
 # valor real (FACIN_PIX_CHAVE, FACIN_WHATSAPP, FACIN_OWNER_PIN,
