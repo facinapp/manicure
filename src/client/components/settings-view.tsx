@@ -1,6 +1,7 @@
-/** Configurações da manicure — horários, antecedência, lembretes e sinal. */
+/** Tela Ajustes — horários, antecedência, lembretes e sinal. */
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
+import { ErrBanner, ErrorState, LoadingSkeleton, OkBanner, ScreenHeader } from "./ui/states";
 
 interface DiaHorario {
   aberto: boolean;
@@ -62,27 +63,17 @@ export function SettingsView() {
     }
   }
 
-  if (carregando) {
-    return <p style={{ color: "#57534C" }}>Carregando configurações...</p>;
-  }
-
-  if (!settings) {
-    return (
-      <div>
-        <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
-          {erro || "Não foi possível carregar as configurações."}
-        </p>
-        <button class="btn-primary" style={{ marginTop: 16 }} onClick={carregar}>
-          Tentar de novo
-        </button>
-      </div>
-    );
-  }
+  if (carregando && !settings) return <LoadingSkeleton titulo="Carregando ajustes..." linhas={4} />;
+  if (!settings) return <ErrorState mensagem={erro || "Não foi possível carregar as configurações."} onRetry={carregar} />;
 
   return (
     <div>
-      {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
-      {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{ok}</p>}
+      <ScreenHeader
+        titulo="Ajustes"
+        subtitulo="Nome, horários, lembretes e sinal da manicure."
+      />
+      <ErrBanner mensagem={erro} />
+      <OkBanner mensagem={ok} />
 
       <h3 style={{ fontSize: 18, margin: "8px 0 12px" }}>A manicure</h3>
       <label class="label" htmlFor="cfg-nome">Nome</label>
@@ -100,8 +91,8 @@ export function SettingsView() {
       {DIAS.map((dia, i) => {
         const h = settings.horarios[String(i)] ?? { aberto: false, inicio: "07:00", fim: "21:00" };
         return (
-          <div key={i} class="card" style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 10 }}>
-            <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, cursor: "pointer" }}>
+          <div key={i} class="card" style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, flex: 1, minWidth: 120, cursor: "pointer", minHeight: 48 }}>
               <input
                 type="checkbox"
                 checked={h.aberto}
@@ -109,7 +100,7 @@ export function SettingsView() {
                   ...settings,
                   horarios: { ...settings.horarios, [String(i)]: { ...h, aberto: (e.target as HTMLInputElement).checked } },
                 })}
-                style={{ width: 20, height: 20, accentColor: "#12663D" }}
+                style={{ width: 20, height: 20, accentColor: "var(--color-brand)" }}
               />
               <span style={{ fontWeight: 600 }}>{dia}</span>
             </label>
@@ -117,17 +108,17 @@ export function SettingsView() {
               <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
                 <input
                   class="field"
-                  style={{ width: 84, height: 44, padding: "0 8px", textAlign: "center" }}
+                  style={{ width: 84, height: 48, padding: "0 8px", textAlign: "center" }}
                   value={h.inicio}
                   onInput={(e) => setSettings({
                     ...settings,
                     horarios: { ...settings.horarios, [String(i)]: { ...h, inicio: (e.target as HTMLInputElement).value } },
                   })}
                 />
-                <span style={{ color: "#57534C" }}>às</span>
+                <span style={{ color: "var(--color-text-muted)" }}>às</span>
                 <input
                   class="field"
-                  style={{ width: 84, height: 44, padding: "0 8px", textAlign: "center" }}
+                  style={{ width: 84, height: 48, padding: "0 8px", textAlign: "center" }}
                   value={h.fim}
                   onInput={(e) => setSettings({
                     ...settings,
