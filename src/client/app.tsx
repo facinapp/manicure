@@ -24,29 +24,55 @@ function statusPill(status: string): { bg: string; color: string; label: string 
   }
 }
 
+function ErroCarregar(props: { mensagem: string; onRetry: () => void }) {
+  return (
+    <div>
+      <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+        {props.mensagem}
+      </p>
+      <button class="btn-primary" style={{ marginTop: 16 }} onClick={props.onRetry}>
+        Tentar de novo
+      </button>
+    </div>
+  );
+}
+
 type Aba = "hoje" | "agenda" | "clientes" | "caixa" | "mensagens" | "config";
 
 export function App() {
   const [logado, setLogado] = useState(false);
   const [checando, setChecando] = useState(true);
+  const [erroBoot, setErroBoot] = useState("");
   const [aba, setAba] = useState<Aba>("hoje");
 
-  useEffect(() => {
-    const token = getToken();
-    if (!token) {
-      api<{ hasPin: boolean; accessConfigured?: boolean }>("GET", "/api/owner/status")
-        .then((s) => {
-          if (!s.hasPin && !s.accessConfigured) setLogado(true);
-          setChecando(false);
-        })
-        .catch(() => setChecando(false));
-    } else {
-      setLogado(true);
+  async function checarSessao() {
+    setErroBoot("");
+    setChecando(true);
+    try {
+      const token = getToken();
+      if (!token) {
+        const s = await api<{ hasPin: boolean; accessConfigured?: boolean }>("GET", "/api/owner/status");
+        if (!s.hasPin && !s.accessConfigured) setLogado(true);
+      } else {
+        setLogado(true);
+      }
+    } catch (e) {
+      setErroBoot((e as Error).message || "Não foi possível abrir o painel.");
+    } finally {
       setChecando(false);
     }
-  }, []);
+  }
+
+  useEffect(() => { checarSessao(); }, []);
 
   if (checando) return <p style={{ padding: 20, color: "#57534C" }}>Carregando...</p>;
+  if (erroBoot && !logado) {
+    return (
+      <div style={{ maxWidth: 480, margin: "0 auto", padding: 20 }}>
+        <ErroCarregar mensagem={erroBoot} onRetry={checarSessao} />
+      </div>
+    );
+  }
   if (!logado) return <LoginView onLogin={() => setLogado(true)} />;
 
   return (
@@ -116,9 +142,12 @@ function Hoje() {
     ultima_visita: string; dias_sem_visita: number; mensagem: string; whatsapp_link: string;
   }>>([]);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
   const [forma, setForma] = useState<Record<number, string>>({});
 
   async function carregar(d: string) {
+    setErro("");
+    setCarregando(true);
     try {
       const r = await api<{ total: number; por_status: Record<string, number>; receita: number; proximos: Agendamento[] }>(
         "GET", `/api/owner/resumo?data=${d}`,
@@ -129,7 +158,10 @@ function Hoje() {
       const ret = await api<{ lista: typeof retorno }>("GET", "/api/retencao/retorno");
       setRetorno(ret.lista);
     } catch (e) {
-      setErro((e as Error).message);
+      setResumo(null);
+      setErro((e as Error).message || "Não foi possível carregar o dia.");
+    } finally {
+      setCarregando(false);
     }
   }
 
@@ -157,6 +189,13 @@ function Hoje() {
     } catch (e) {
       setErro((e as Error).message);
     }
+  }
+
+  if (carregando && !resumo) {
+    return <p style={{ color: "#57534C" }}>Carregando o dia...</p>;
+  }
+  if (!resumo && erro) {
+    return <ErroCarregar mensagem={erro} onRetry={() => carregar(data)} />;
   }
 
   return (
@@ -257,7 +296,7 @@ function Hoje() {
       )}
       {fila.filter((f) => f.tipo === "confirmacao" && f.status === "pendente").map((f) => (
         <div key={f.id} class="card" style={{ marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 600 }}>{f.cliente_name} — {f.identifier}</p>
+          <p style={{ margin: 0, fontWeight: 600 }}>{f.cliente_name} · {f.identifier}</p>
           <p style={{ margin: "6px 0", color: "#4A4640", fontSize: 14 }}>{f.mensagem}</p>
           <div style={{ display: "flex", gap: 8 }}>
             <a href={f.whatsapp_link} target="_blank" rel="noreferrer" class="btn-primary" style={{ textDecoration: "none", height: 44, flex: 1 }}>
@@ -276,7 +315,7 @@ function Hoje() {
       )}
       {fila.filter((f) => f.tipo === "lembrete" && f.status === "pendente").map((f) => (
         <div key={f.id} class="card" style={{ marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 600 }}>{f.cliente_name} — {f.identifier}</p>
+          <p style={{ margin: 0, fontWeight: 600 }}>{f.cliente_name} · {f.identifier}</p>
           <p style={{ margin: "6px 0", color: "#4A4640", fontSize: 14 }}>{f.mensagem}</p>
           <div style={{ display: "flex", gap: 8 }}>
             <a href={f.whatsapp_link} target="_blank" rel="noreferrer" class="btn-primary" style={{ textDecoration: "none", height: 44, flex: 1 }}>
@@ -313,9 +352,23 @@ function AgendaTab() {
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [pacotes, setPacotes] = useState<Pacote[]>([]);
   const [erro, setErro] = useState("");
-  const [novo, setNovo] = useState({ name: "", description: "", duration: 60, price: 45 });
+  const [ok, setOk] = useState("");
+  const [carregando, setCarregando] = useState(true);
+  const [editServico, setEditServico] = useState<Servico | null>(null);
+  const [novoServico, setNovoServico] = useState({ name: "", description: "", duration: 60, price: 45 });
+  const [novoProf, setNovoProf] = useState({ name: "", title: "Manicure", comissao_percent: 40 });
+  const [editProf, setEditProf] = useState<Profissional | null>(null);
+  const [novoProduto, setNovoProduto] = useState({ name: "", brand: "", price: 0, stock: 0 });
+  const [editProduto, setEditProduto] = useState<Produto | null>(null);
+  const [novoPacote, setNovoPacote] = useState({ nome: "", sessoes_inclusas: 4, preco: 120, validade_dias: 45 });
+  const [editPacote, setEditPacote] = useState<Pacote | null>(null);
+  const [novoAgendamento, setNovoAgendamento] = useState({
+    nome: "", telefone: "", servico_id: 0, profissional_id: 0, data: formatDateInput(hojeISO()), hora: "10:00",
+  });
 
   async function carregar() {
+    setErro("");
+    setCarregando(true);
     try {
       const a = await api<{ servicos: Servico[] }>("GET", "/api/owner/servicos");
       setServicos(a.servicos);
@@ -326,57 +379,155 @@ function AgendaTab() {
       const pc = await api<{ pacotes: Pacote[] }>("GET", "/api/owner/pacotes");
       setPacotes(pc.pacotes);
     } catch (e) {
-      setErro((e as Error).message);
+      setErro((e as Error).message || "Não foi possível carregar a agenda.");
+    } finally {
+      setCarregando(false);
     }
   }
 
   useEffect(() => { carregar(); }, []);
 
-  async function criarServico() {
+  async function comFeedback(acao: () => Promise<void>, sucesso: string) {
     setErro("");
+    setOk("");
     try {
-      await api("POST", "/api/owner/servicos", { ...novo, color: "#12663D", category: "servico" });
-      setNovo({ name: "", description: "", duration: 60, price: 45 });
+      await acao();
+      setOk(sucesso);
       await carregar();
     } catch (e) {
       setErro((e as Error).message);
     }
   }
 
+  if (carregando && servicos.length === 0 && !erro) {
+    return <p style={{ color: "#57534C" }}>Carregando agenda...</p>;
+  }
+  if (erro && servicos.length === 0) {
+    return <ErroCarregar mensagem={erro} onRetry={carregar} />;
+  }
+
   return (
     <div>
       <h1 style={{ fontSize: 24, margin: "8px 0 4px" }}>Serviços e profissionais</h1>
-      {erro && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
+      {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
+      {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{ok}</p>}
+
+      <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Novo agendamento</h2>
+      <div class="card" style={{ marginBottom: 16 }}>
+        <label class="label">Cliente</label>
+        <input class="field" placeholder="Nome da cliente" value={novoAgendamento.nome} onInput={(e) => setNovoAgendamento({ ...novoAgendamento, nome: (e.target as HTMLInputElement).value })} />
+        <div style={{ marginTop: 12 }}>
+          <label class="label">Telefone</label>
+          <input class="field" placeholder="(00) 00000-0000" value={novoAgendamento.telefone} onInput={(e) => setNovoAgendamento({ ...novoAgendamento, telefone: (e.target as HTMLInputElement).value })} />
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <label class="label">Serviço</label>
+          <select class="field" value={novoAgendamento.servico_id} onChange={(e) => setNovoAgendamento({ ...novoAgendamento, servico_id: Number((e.target as HTMLSelectElement).value) })}>
+            <option value={0}>Escolha o serviço</option>
+            {servicos.map((s) => <option key={s.id} value={s.id}>{s.name} · {formatBRL(s.price)}</option>)}
+          </select>
+        </div>
+        <div style={{ marginTop: 12 }}>
+          <label class="label">Profissional</label>
+          <select class="field" value={novoAgendamento.profissional_id} onChange={(e) => setNovoAgendamento({ ...novoAgendamento, profissional_id: Number((e.target as HTMLSelectElement).value) })}>
+            <option value={0}>Escolha a profissional</option>
+            {profissionais.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </div>
+        <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+          <div style={{ flex: 1 }}>
+            <label class="label">Data</label>
+            <input class="field" placeholder="DD/MM/AAAA" value={novoAgendamento.data} onInput={(e) => setNovoAgendamento({ ...novoAgendamento, data: (e.target as HTMLInputElement).value })} />
+          </div>
+          <div style={{ flex: 1 }}>
+            <label class="label">Hora</label>
+            <input class="field" placeholder="HH:MM" value={novoAgendamento.hora} onInput={(e) => setNovoAgendamento({ ...novoAgendamento, hora: (e.target as HTMLInputElement).value })} />
+          </div>
+        </div>
+        <button
+          class="btn-primary"
+          style={{ marginTop: 16 }}
+          disabled={!novoAgendamento.nome || !novoAgendamento.telefone || !novoAgendamento.servico_id || !novoAgendamento.profissional_id}
+          onClick={() => comFeedback(async () => {
+            const iso = parseDateInput(novoAgendamento.data);
+            if (!iso) throw new Error("Data inválida. Use DD/MM/AAAA.");
+            await api("POST", "/api/owner/agendamentos", {
+              nome: novoAgendamento.nome,
+              telefone: novoAgendamento.telefone,
+              servico_id: novoAgendamento.servico_id,
+              profissional_id: novoAgendamento.profissional_id,
+              data: iso,
+              hora: novoAgendamento.hora,
+            });
+            setNovoAgendamento({ nome: "", telefone: "", servico_id: 0, profissional_id: 0, data: formatDateInput(hojeISO()), hora: "10:00" });
+          }, "Agendamento criado. Veja em Hoje.")}
+        >
+          Criar agendamento
+        </button>
+      </div>
 
       <h2 style={{ fontSize: 18, margin: "20px 0 12px" }}>Serviços</h2>
       {servicos.map((a) => (
         <div key={a.id} class="card" style={{ marginBottom: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-            <p style={{ margin: 0, fontWeight: 600 }}>{a.name}</p>
-            <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(a.price)}</p>
-          </div>
-          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{a.duration} min</p>
+          {editServico?.id === a.id ? (
+            <div>
+              <label class="label">Nome</label>
+              <input class="field" value={editServico.name} onInput={(e) => setEditServico({ ...editServico, name: (e.target as HTMLInputElement).value })} />
+              <div style={{ marginTop: 8 }}>
+                <label class="label">Descrição</label>
+                <input class="field" value={editServico.description} onInput={(e) => setEditServico({ ...editServico, description: (e.target as HTMLInputElement).value })} />
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                <input class="field" type="number" value={editServico.duration} onInput={(e) => setEditServico({ ...editServico, duration: Number((e.target as HTMLInputElement).value) })} />
+                <input class="field" type="number" value={editServico.price} onInput={(e) => setEditServico({ ...editServico, price: Number((e.target as HTMLInputElement).value) })} />
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button class="btn-primary" style={{ height: 44, flex: 1 }} onClick={() => comFeedback(async () => {
+                  await api("PUT", `/api/owner/servicos/${a.id}`, editServico);
+                  setEditServico(null);
+                }, "Serviço atualizado.")}>Salvar</button>
+                <button class="btn-secondary" style={{ height: 44, flex: 1 }} onClick={() => setEditServico(null)}>Cancelar</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <p style={{ margin: 0, fontWeight: 600 }}>{a.name}</p>
+                <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(a.price)}</p>
+              </div>
+              <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{a.duration} min</p>
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button class="btn-secondary" style={{ height: 40, flex: 1 }} onClick={() => setEditServico(a)}>Editar</button>
+                <button class="btn-secondary" style={{ height: 40, flex: 1 }} onClick={() => comFeedback(async () => {
+                  await api("DELETE", `/api/owner/servicos/${a.id}`);
+                }, "Serviço removido.")}>Desativar</button>
+              </div>
+            </>
+          )}
         </div>
       ))}
       <div class="card" style={{ marginTop: 8 }}>
         <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Novo serviço</p>
         <label class="label">Nome</label>
-        <input class="field" value={novo.name} onInput={(e) => setNovo({ ...novo, name: (e.target as HTMLInputElement).value })} />
+        <input class="field" value={novoServico.name} onInput={(e) => setNovoServico({ ...novoServico, name: (e.target as HTMLInputElement).value })} />
         <div style={{ marginTop: 12 }}>
           <label class="label">Descrição</label>
-          <input class="field" value={novo.description} onInput={(e) => setNovo({ ...novo, description: (e.target as HTMLInputElement).value })} />
+          <input class="field" value={novoServico.description} onInput={(e) => setNovoServico({ ...novoServico, description: (e.target as HTMLInputElement).value })} />
         </div>
         <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
           <div style={{ flex: 1 }}>
             <label class="label">Duração (min)</label>
-            <input class="field" type="number" value={novo.duration} onInput={(e) => setNovo({ ...novo, duration: Number((e.target as HTMLInputElement).value) })} />
+            <input class="field" type="number" value={novoServico.duration} onInput={(e) => setNovoServico({ ...novoServico, duration: Number((e.target as HTMLInputElement).value) })} />
           </div>
           <div style={{ flex: 1 }}>
             <label class="label">Preço (R$)</label>
-            <input class="field" type="number" value={novo.price} onInput={(e) => setNovo({ ...novo, price: Number((e.target as HTMLInputElement).value) })} />
+            <input class="field" type="number" value={novoServico.price} onInput={(e) => setNovoServico({ ...novoServico, price: Number((e.target as HTMLInputElement).value) })} />
           </div>
         </div>
-        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novo.name} onClick={criarServico}>
+        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novoServico.name} onClick={() => comFeedback(async () => {
+          await api("POST", "/api/owner/servicos", { ...novoServico, color: "#12663D", category: "servico" });
+          setNovoServico({ name: "", description: "", duration: 60, price: 45 });
+        }, "Serviço criado.")}>
           Criar serviço
         </button>
       </div>
@@ -384,38 +535,179 @@ function AgendaTab() {
       <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Profissionais</h2>
       {profissionais.map((p) => (
         <div key={p.id} class="card" style={{ marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
-          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-            {p.title}{p.comissao_percent ? ` · comissão ${p.comissao_percent}%` : ""}
-          </p>
+          {editProf?.id === p.id ? (
+            <div>
+              <label class="label">Nome</label>
+              <input class="field" value={editProf.name} onInput={(e) => setEditProf({ ...editProf, name: (e.target as HTMLInputElement).value })} />
+              <div style={{ marginTop: 8 }}>
+                <label class="label">Título</label>
+                <input class="field" value={editProf.title} onInput={(e) => setEditProf({ ...editProf, title: (e.target as HTMLInputElement).value })} />
+              </div>
+              <div style={{ marginTop: 8 }}>
+                <label class="label">Comissão (%)</label>
+                <input class="field" type="number" value={editProf.comissao_percent ?? 0} onInput={(e) => setEditProf({ ...editProf, comissao_percent: Number((e.target as HTMLInputElement).value) })} />
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button class="btn-primary" style={{ height: 44, flex: 1 }} onClick={() => comFeedback(async () => {
+                  await api("PUT", `/api/owner/profissionais/${p.id}`, editProf);
+                  setEditProf(null);
+                }, "Profissional atualizada.")}>Salvar</button>
+                <button class="btn-secondary" style={{ height: 44, flex: 1 }} onClick={() => setEditProf(null)}>Cancelar</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
+              <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
+                {p.title}{p.comissao_percent ? ` · comissão ${p.comissao_percent}%` : ""}
+              </p>
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button class="btn-secondary" style={{ height: 40, flex: 1 }} onClick={() => setEditProf(p)}>Editar</button>
+                <button class="btn-secondary" style={{ height: 40, flex: 1 }} onClick={() => comFeedback(async () => {
+                  await api("DELETE", `/api/owner/profissionais/${p.id}`);
+                }, "Profissional removida.")}>Desativar</button>
+              </div>
+            </>
+          )}
         </div>
       ))}
+      <div class="card">
+        <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Nova profissional</p>
+        <label class="label">Nome</label>
+        <input class="field" value={novoProf.name} onInput={(e) => setNovoProf({ ...novoProf, name: (e.target as HTMLInputElement).value })} />
+        <div style={{ marginTop: 12 }}>
+          <label class="label">Título</label>
+          <input class="field" value={novoProf.title} onInput={(e) => setNovoProf({ ...novoProf, title: (e.target as HTMLInputElement).value })} />
+        </div>
+        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novoProf.name} onClick={() => comFeedback(async () => {
+          await api("POST", "/api/owner/profissionais", { ...novoProf, email: "", color: "#12663D" });
+          setNovoProf({ name: "", title: "Manicure", comissao_percent: 40 });
+        }, "Profissional criada.")}>
+          Criar profissional
+        </button>
+      </div>
 
       <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Produtos</h2>
       {produtos.map((p) => (
         <div key={p.id} class="card" style={{ marginBottom: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-            <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
-            <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.price)}</p>
-          </div>
-          <p style={{ margin: "4px 0 0", color: p.stock <= 3 ? "#8B1D1D" : "#57534C", fontSize: 14 }}>
-            Estoque: {p.stock} {p.stock <= 3 ? "· estoque baixo" : ""}
-          </p>
+          {editProduto?.id === p.id ? (
+            <div>
+              <label class="label">Nome</label>
+              <input class="field" value={editProduto.name} onInput={(e) => setEditProduto({ ...editProduto, name: (e.target as HTMLInputElement).value })} />
+              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                <input class="field" type="number" value={editProduto.price} onInput={(e) => setEditProduto({ ...editProduto, price: Number((e.target as HTMLInputElement).value) })} />
+                <input class="field" type="number" value={editProduto.stock} onInput={(e) => setEditProduto({ ...editProduto, stock: Number((e.target as HTMLInputElement).value) })} />
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button class="btn-primary" style={{ height: 44, flex: 1 }} onClick={() => comFeedback(async () => {
+                  await api("PUT", `/api/owner/produtos/${p.id}`, editProduto);
+                  setEditProduto(null);
+                }, "Produto atualizado.")}>Salvar</button>
+                <button class="btn-secondary" style={{ height: 44, flex: 1 }} onClick={() => setEditProduto(null)}>Cancelar</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>
+                <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.price)}</p>
+              </div>
+              <p style={{ margin: "4px 0 0", color: p.stock <= 3 ? "#8B1D1D" : "#57534C", fontSize: 14 }}>
+                Estoque: {p.stock} {p.stock <= 3 ? "· estoque baixo" : ""}
+              </p>
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button class="btn-secondary" style={{ height: 40, flex: 1 }} onClick={() => setEditProduto(p)}>Editar</button>
+                <button class="btn-secondary" style={{ height: 40, flex: 1 }} onClick={() => comFeedback(async () => {
+                  await api("DELETE", `/api/owner/produtos/${p.id}`);
+                }, "Produto removido.")}>Desativar</button>
+              </div>
+            </>
+          )}
         </div>
       ))}
+      <div class="card">
+        <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Novo produto</p>
+        <label class="label">Nome</label>
+        <input class="field" value={novoProduto.name} onInput={(e) => setNovoProduto({ ...novoProduto, name: (e.target as HTMLInputElement).value })} />
+        <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+          <div style={{ flex: 1 }}>
+            <label class="label">Preço (R$)</label>
+            <input class="field" type="number" value={novoProduto.price} onInput={(e) => setNovoProduto({ ...novoProduto, price: Number((e.target as HTMLInputElement).value) })} />
+          </div>
+          <div style={{ flex: 1 }}>
+            <label class="label">Estoque</label>
+            <input class="field" type="number" value={novoProduto.stock} onInput={(e) => setNovoProduto({ ...novoProduto, stock: Number((e.target as HTMLInputElement).value) })} />
+          </div>
+        </div>
+        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novoProduto.name} onClick={() => comFeedback(async () => {
+          await api("POST", "/api/owner/produtos", { ...novoProduto, category: "", cost: 0 });
+          setNovoProduto({ name: "", brand: "", price: 0, stock: 0 });
+        }, "Produto criado.")}>
+          Criar produto
+        </button>
+      </div>
 
       <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Pacotes de sessões</h2>
       {pacotes.map((p) => (
         <div key={p.id} class="card" style={{ marginBottom: 12 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-            <p style={{ margin: 0, fontWeight: 600 }}>{p.nome}</p>
-            <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.preco)}</p>
-          </div>
-          <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
-            {p.sessoes_inclusas} sessões · válido por {p.validade_dias} dias
-          </p>
+          {editPacote?.id === p.id ? (
+            <div>
+              <label class="label">Nome</label>
+              <input class="field" value={editPacote.nome} onInput={(e) => setEditPacote({ ...editPacote, nome: (e.target as HTMLInputElement).value })} />
+              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                <input class="field" type="number" value={editPacote.sessoes_inclusas} onInput={(e) => setEditPacote({ ...editPacote, sessoes_inclusas: Number((e.target as HTMLInputElement).value) })} />
+                <input class="field" type="number" value={editPacote.preco} onInput={(e) => setEditPacote({ ...editPacote, preco: Number((e.target as HTMLInputElement).value) })} />
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button class="btn-primary" style={{ height: 44, flex: 1 }} onClick={() => comFeedback(async () => {
+                  await api("PUT", `/api/owner/pacotes/${p.id}`, editPacote);
+                  setEditPacote(null);
+                }, "Pacote atualizado.")}>Salvar</button>
+                <button class="btn-secondary" style={{ height: 44, flex: 1 }} onClick={() => setEditPacote(null)}>Cancelar</button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <p style={{ margin: 0, fontWeight: 600 }}>{p.nome}{p.ativo ? "" : " (inativo)"}</p>
+                <p class="font-mono" style={{ margin: 0, fontWeight: 700 }}>{formatBRL(p.preco)}</p>
+              </div>
+              <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
+                {p.sessoes_inclusas} sessões · válido por {p.validade_dias} dias
+              </p>
+              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+                <button class="btn-secondary" style={{ height: 40, flex: 1 }} onClick={() => setEditPacote(p)}>Editar</button>
+                <button class="btn-secondary" style={{ height: 40, flex: 1 }} onClick={() => comFeedback(async () => {
+                  await api("PUT", `/api/owner/pacotes/${p.id}`, { ...p, ativo: p.ativo ? 0 : 1 });
+                }, p.ativo ? "Pacote desativado." : "Pacote reativado.")}>
+                  {p.ativo ? "Desativar" : "Reativar"}
+                </button>
+              </div>
+            </>
+          )}
         </div>
       ))}
+      <div class="card">
+        <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Novo pacote</p>
+        <label class="label">Nome</label>
+        <input class="field" value={novoPacote.nome} onInput={(e) => setNovoPacote({ ...novoPacote, nome: (e.target as HTMLInputElement).value })} />
+        <div style={{ display: "flex", gap: 12, marginTop: 12 }}>
+          <div style={{ flex: 1 }}>
+            <label class="label">Sessões</label>
+            <input class="field" type="number" value={novoPacote.sessoes_inclusas} onInput={(e) => setNovoPacote({ ...novoPacote, sessoes_inclusas: Number((e.target as HTMLInputElement).value) })} />
+          </div>
+          <div style={{ flex: 1 }}>
+            <label class="label">Preço (R$)</label>
+            <input class="field" type="number" value={novoPacote.preco} onInput={(e) => setNovoPacote({ ...novoPacote, preco: Number((e.target as HTMLInputElement).value) })} />
+          </div>
+        </div>
+        <button class="btn-primary" style={{ marginTop: 16 }} disabled={!novoPacote.nome} onClick={() => comFeedback(async () => {
+          await api("POST", "/api/owner/pacotes", { ...novoPacote, ativo: 1 });
+          setNovoPacote({ nome: "", sessoes_inclusas: 4, preco: 120, validade_dias: 45 });
+        }, "Pacote criado.")}>
+          Criar pacote
+        </button>
+      </div>
     </div>
   );
 }
@@ -426,13 +718,18 @@ function ClientesTab() {
   const [pacotesCliente, setPacotesCliente] = useState<Array<{ pacote_nome: string; creditos_restantes: number; valido_ate: string }>>([]);
   const [historico, setHistorico] = useState<Array<{ servico_name: string; scheduled_date: string; status: string }>>([]);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
   async function carregar() {
+    setErro("");
+    setCarregando(true);
     try {
       const d = await api<{ clientes: Cliente[] }>("GET", "/api/owner/clientes");
       setClientes(d.clientes);
     } catch (e) {
-      setErro((e as Error).message);
+      setErro((e as Error).message || "Não foi possível carregar as clientes.");
+    } finally {
+      setCarregando(false);
     }
   }
 
@@ -449,6 +746,13 @@ function ClientesTab() {
     } catch (e) {
       setErro((e as Error).message);
     }
+  }
+
+  if (carregando && clientes.length === 0 && !erro) {
+    return <p style={{ color: "#57534C" }}>Carregando clientes...</p>;
+  }
+  if (erro && clientes.length === 0) {
+    return <ErroCarregar mensagem={erro} onRetry={carregar} />;
   }
 
   return (
@@ -518,17 +822,30 @@ function CaixaTab() {
     servicos: number; produtos: number; sinais: number;
   }>(null);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
   async function carregar(d: string) {
+    setErro("");
+    setCarregando(true);
     try {
       const c = await api<NonNullable<typeof caixa>>("GET", `/api/owner/caixa?data=${d}`);
       setCaixa(c);
     } catch (e) {
-      setErro((e as Error).message);
+      setCaixa(null);
+      setErro((e as Error).message || "Não foi possível carregar o caixa.");
+    } finally {
+      setCarregando(false);
     }
   }
 
   useEffect(() => { carregar(data); }, [data]);
+
+  if (carregando && !caixa) {
+    return <p style={{ color: "#57534C" }}>Carregando caixa...</p>;
+  }
+  if (!caixa && erro) {
+    return <ErroCarregar mensagem={erro} onRetry={() => carregar(data)} />;
+  }
 
   return (
     <div>

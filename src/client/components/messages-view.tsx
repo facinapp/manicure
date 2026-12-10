@@ -30,16 +30,34 @@ export function MessagesView() {
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
 
+  const [falhaCarga, setFalhaCarga] = useState(false);
+
   async function carregar() {
+    setErro("");
+    setFalhaCarga(false);
     try {
       const d = await api<{ mensagens: Mensagem[] }>("GET", "/api/mensagens");
       setMensagens(d.mensagens);
     } catch (e) {
-      setErro((e as Error).message);
+      setErro((e as Error).message || "Não foi possível carregar as mensagens.");
+      setFalhaCarga(true);
     }
   }
 
   useEffect(() => { carregar(); }, []);
+
+  if (falhaCarga && mensagens.length === 0) {
+    return (
+      <div>
+        <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+          {erro}
+        </p>
+        <button class="btn-primary" style={{ marginTop: 16 }} onClick={carregar}>
+          Tentar de novo
+        </button>
+      </div>
+    );
+  }
 
   async function criar() {
     setErro("");

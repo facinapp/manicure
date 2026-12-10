@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { bindDatabase, d1Database, type Database } from "./db.ts";
 import { ensureSeeded } from "./seed.ts";
 import { resolveTenantId } from "./lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict } from "./lib/auth.ts";
+import { requireOwner, requireOwnerStrict, parseOwnerToken } from "./lib/auth.ts";
 import { publicRoutes } from "./routes/public.ts";
 import { ownerRoutes } from "./routes/owner.ts";
 import { authRoutes } from "./routes/auth.ts";
@@ -56,7 +56,19 @@ export function createApp(): Hono<Env> {
     } else {
       bindDatabase(d1Database(c.env.DB));
     }
-    c.set("tenantId", resolveTenantId(c as never));
+    let tenant = resolveTenantId(c as never);
+    // Sem ?tenant= nem x-facin-tenant, o token da conta carrega o tenant
+    // (evita cair no FACIN_TENANT_ID=default e invalidar a guarda).
+    const fromQuery = c.req.query("tenant");
+    const fromHeader = c.req.header("x-facin-tenant");
+    if (!fromQuery && !fromHeader) {
+      const auth = c.req.header("authorization") ?? "";
+      if (auth.startsWith("Bearer ")) {
+        const parsed = parseOwnerToken(auth.slice(7));
+        if (parsed?.tenant) tenant = parsed.tenant;
+      }
+    }
+    c.set("tenantId", tenant);
     await ensureSeeded();
     await next();
   });

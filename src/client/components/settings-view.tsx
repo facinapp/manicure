@@ -28,30 +28,56 @@ export function SettingsView() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
-  const [carregando, setCarregando] = useState(false);
+  const [carregando, setCarregando] = useState(true);
+  const [salvando, setSalvando] = useState(false);
 
-  useEffect(() => {
-    api<Settings>("GET", "/api/settings")
-      .then(setSettings)
-      .catch((e) => setErro(e.message));
-  }, []);
+  async function carregar() {
+    setErro("");
+    setCarregando(true);
+    try {
+      const d = await api<Settings>("GET", "/api/settings");
+      setSettings(d);
+    } catch (e) {
+      setSettings(null);
+      setErro((e as Error).message || "Não foi possível carregar as configurações.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregar(); }, []);
 
   async function salvar() {
     if (!settings) return;
     setErro("");
     setOk("");
-    setCarregando(true);
+    setSalvando(true);
     try {
       await api("PUT", "/api/settings", settings);
       setOk("Configurações salvas.");
     } catch (e) {
       setErro((e as Error).message);
     } finally {
-      setCarregando(false);
+      setSalvando(false);
     }
   }
 
-  if (!settings) return <p style={{ color: "#57534C" }}>Carregando...</p>;
+  if (carregando) {
+    return <p style={{ color: "#57534C" }}>Carregando configurações...</p>;
+  }
+
+  if (!settings) {
+    return (
+      <div>
+        <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+          {erro || "Não foi possível carregar as configurações."}
+        </p>
+        <button class="btn-primary" style={{ marginTop: 16 }} onClick={carregar}>
+          Tentar de novo
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -174,8 +200,8 @@ export function SettingsView() {
         </div>
       )}
 
-      <button class="btn-primary" style={{ marginTop: 24 }} disabled={carregando} onClick={salvar}>
-        {carregando ? "Salvando..." : "Salvar configurações"}
+      <button class="btn-primary" style={{ marginTop: 24 }} disabled={salvando} onClick={salvar}>
+        {salvando ? "Salvando..." : "Salvar configurações"}
       </button>
     </div>
   );
