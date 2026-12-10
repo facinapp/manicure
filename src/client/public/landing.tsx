@@ -11,24 +11,49 @@ export function Landing() {
   const [servicos, setServicos] = useState<Servico[]>([]);
   const [profissionais, setProfissionais] = useState<Profissional[]>([]);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
-  useEffect(() => {
-    api<{ nome: string }>("GET", "/api/public/loja")
-      .then((d) => setNome(d.nome || "Manicure Piloto"))
-      .catch(() => {});
-    api<{ servicos: Servico[] }>("GET", "/api/public/servicos")
-      .then((d) => setServicos(d.servicos))
-      .catch((e) => setErro(e.message));
-    api<{ profissionais: Profissional[] }>("GET", "/api/public/profissionais")
-      .then((d) => setProfissionais(d.profissionais))
-      .catch(() => {});
-  }, []);
+  async function carregar() {
+    setErro("");
+    setCarregando(true);
+    try {
+      const loja = await api<{ nome: string }>("GET", "/api/public/loja");
+      setNome(loja.nome || "Manicure Piloto");
+      const s = await api<{ servicos: Servico[] }>("GET", "/api/public/servicos");
+      setServicos(s.servicos);
+      const p = await api<{ profissionais: Profissional[] }>("GET", "/api/public/profissionais");
+      setProfissionais(p.profissionais);
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível carregar a página.");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregar(); }, []);
+
+  if (carregando && servicos.length === 0 && !erro) {
+    return <p style={{ maxWidth: 480, margin: "0 auto", padding: 20, color: "#57534C" }}>Carregando...</p>;
+  }
+
+  if (erro && servicos.length === 0) {
+    return (
+      <div style={{ maxWidth: 480, margin: "0 auto", padding: 20 }}>
+        <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+          {erro}
+        </p>
+        <button class="btn-primary" style={{ marginTop: 16 }} onClick={carregar}>
+          Tentar de novo
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
       <header style={{ padding: "24px 0 8px" }}>
         <p style={{ margin: 0, fontWeight: 700, fontSize: 28, color: "#12663D", letterSpacing: "-0.02em" }}>facin</p>
-        <h1 style={{ margin: "12px 0 8px", fontSize: 32, lineHeight: 1.15, letterSpacing: "-0.02em" }}>Agende seu horário</h1>
+        <h1 style={{ margin: "12px 0 8px", fontSize: 32, lineHeight: 1.15, letterSpacing: "-0.02em" }}>{nome}</h1>
         <p style={{ margin: 0, color: "#4A4640", fontSize: 17 }}>
           Escolha o serviço, a profissional e o horário. Sem aplicativo, sem cadastro.
         </p>
@@ -49,7 +74,7 @@ export function Landing() {
               <p style={{ margin: 0, fontWeight: 600, fontSize: 17 }}>{servico.name}</p>
               <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{servico.description}</p>
               <p style={{ margin: "8px 0 0", color: "#57534C", fontSize: 14 }}>
-                {servico.duration} min
+                {servico.duration} min · {formatBRL(servico.price)}
               </p>
             </div>
             <p class="font-mono" style={{ margin: 0, fontWeight: 700, whiteSpace: "nowrap" }}>
@@ -67,13 +92,6 @@ export function Landing() {
         </div>
       ))}
 
-      <div class="card" style={{ marginTop: 28, background: "#E3F1EA", border: "none" }}>
-        <p style={{ margin: 0, fontWeight: 600 }}>O preço já está na tela.</p>
-        <p style={{ margin: "6px 0 0", color: "#4A4640", fontSize: 15 }}>
-          Cada serviço mostra o valor e a duração. Você escolhe sabendo quanto custa e quanto tempo leva.
-        </p>
-      </div>
-
       <footer style={{ marginTop: 32, paddingTop: 16, borderTop: "1px solid #D4CEC2", color: "#57534C", fontSize: 14 }}>
         <p style={{ margin: 0 }}>manicure.facin.app é a plataforma de agendamento e gestão para manicures e nail designers.</p>
         <p style={{ margin: "8px 0 0" }}>
@@ -81,7 +99,6 @@ export function Landing() {
           {" · "}
           <a href="/painel" style={{ color: "#12663D" }}>Painel da dona</a>
         </p>
-        <p style={{ margin: "8px 0 0", color: "#57534C" }}>{nome}</p>
       </footer>
     </div>
   );

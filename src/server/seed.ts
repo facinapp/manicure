@@ -97,13 +97,23 @@ export async function ensureSeeded(): Promise<void> {
  * Seed de um tenant novo (cadastro): os mesmos profissionais, serviços,
  * produtos e pacotes de exemplo do piloto, com o tenant_id do novo tenant
  * e ids próprios (autoincremento). Idempotente: se o tenant já tem
- * profissionais, não faz nada.
+ * profissionais, não faz nada. Grava o nome real na configuração e no
+ * registro de tenants para a landing e a /p/<slug> exibirem o negócio.
  */
-export async function seedTenant(tenant: string): Promise<void> {
+export async function seedTenant(tenant: string, nomeNegocio = ""): Promise<void> {
   const existing = await get<{ count: number }>(
     "SELECT COUNT(*) as count FROM profissionais WHERE tenant_id = ?", [tenant],
   );
-  if ((existing?.count ?? 0) > 0) return;
+  if ((existing?.count ?? 0) > 0) {
+    if (nomeNegocio) {
+      await run(
+        "INSERT INTO configuracoes (tenant_id, nome) VALUES (?, ?) ON CONFLICT(tenant_id) DO UPDATE SET nome = excluded.nome",
+        [tenant, nomeNegocio],
+      ).catch(() => null);
+      await run("UPDATE tenants SET nome = ? WHERE tenant_id = ?", [nomeNegocio, tenant]).catch(() => null);
+    }
+    return;
+  }
 
   const profissionalIds: number[] = [];
   for (const [, name, email, title, color, comissao] of PROFISSIONAIS) {
@@ -146,9 +156,16 @@ export async function seedTenant(tenant: string): Promise<void> {
     );
   }
   await run(
-    "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, '', '')",
-    [tenant],
+    "INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) VALUES (?, ?, '')",
+    [tenant, nomeNegocio],
   );
+  if (nomeNegocio) {
+    await run("UPDATE tenants SET nome = ? WHERE tenant_id = ?", [nomeNegocio, tenant]);
+    await run(
+      "INSERT INTO configuracoes (tenant_id, nome) VALUES (?, ?) ON CONFLICT(tenant_id) DO UPDATE SET nome = excluded.nome",
+      [tenant, nomeNegocio],
+    );
+  }
 }
 
 export async function listProfissionais(tenant: string): Promise<unknown[]> {

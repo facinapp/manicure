@@ -12,19 +12,45 @@ export function Vitrine() {
   const [servicos, setServicos] = useState<Servico[]>([]);
   const [profissionais, setProfissionais] = useState<Profissional[]>([]);
   const [erro, setErro] = useState("");
+  const [carregando, setCarregando] = useState(true);
 
-  useEffect(() => {
+  async function carregar() {
+    setErro("");
+    setCarregando(true);
     const qs = `?tenant=${encodeURIComponent(slug)}`;
-    api<{ nome: string }>("GET", `/api/public/loja${qs}`)
-      .then((d) => setNome(d.nome || slug))
-      .catch(() => setNome(slug));
-    api<{ servicos: Servico[] }>("GET", `/api/public/servicos${qs}`)
-      .then((d) => setServicos(d.servicos))
-      .catch((e) => setErro(e.message));
-    api<{ profissionais: Profissional[] }>("GET", `/api/public/profissionais${qs}`)
-      .then((d) => setProfissionais(d.profissionais))
-      .catch(() => {});
-  }, [slug]);
+    try {
+      const loja = await api<{ nome: string }>("GET", `/api/public/loja${qs}`);
+      setNome(loja.nome || slug);
+      const s = await api<{ servicos: Servico[] }>("GET", `/api/public/servicos${qs}`);
+      setServicos(s.servicos);
+      const p = await api<{ profissionais: Profissional[] }>("GET", `/api/public/profissionais${qs}`);
+      setProfissionais(p.profissionais);
+    } catch (e) {
+      setErro((e as Error).message || "Não foi possível carregar esta manicure.");
+      if (!nome) setNome(slug);
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  useEffect(() => { carregar(); }, [slug]);
+
+  if (carregando && servicos.length === 0 && !erro) {
+    return <p style={{ maxWidth: 480, margin: "0 auto", padding: 20, color: "#57534C" }}>Carregando...</p>;
+  }
+
+  if (erro && servicos.length === 0) {
+    return (
+      <div style={{ maxWidth: 480, margin: "0 auto", padding: 20 }}>
+        <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
+          {erro}
+        </p>
+        <button class="btn-primary" style={{ marginTop: 16 }} onClick={carregar}>
+          Tentar de novo
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
@@ -53,7 +79,7 @@ export function Vitrine() {
               <p style={{ margin: 0, fontWeight: 600, fontSize: 17 }}>{servico.name}</p>
               <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{servico.description}</p>
               <p style={{ margin: "8px 0 0", color: "#57534C", fontSize: 14 }}>
-                {servico.duration} min
+                {servico.duration} min · {formatBRL(servico.price)}
               </p>
             </div>
             <p class="font-mono" style={{ margin: 0, fontWeight: 700, whiteSpace: "nowrap" }}>
