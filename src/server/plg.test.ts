@@ -14,7 +14,7 @@ import { PLG } from "./lib/plg-config.ts";
 function setup(envExtra: Record<string, unknown> = {}) {
   const { db } = makeTestDb();
   const app = createApp();
-  const env = { DB: db as never, FACIN_TEST_CLOCK: "1", ...envExtra };
+  const env = { DB: db as never, FACIN_TEST_CLOCK: "1", FACIN_SUPORTE_TOKEN: SUPORTE, ...envExtra };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
     const res = await app.request(
       path,
@@ -27,7 +27,9 @@ function setup(envExtra: Record<string, unknown> = {}) {
   return { db, req };
 }
 
+const SUPORTE = "segredo-do-suporte";
 const em = (iso: string) => ({ "x-facin-agora": iso });
+const hdrSuporte = (extra: Record<string, string> = {}) => ({ "x-facin-suporte": SUPORTE, ...extra });
 
 const TETO = "2026-12-11T15:00:00.000Z";
 const FOLGA = "2026-12-12T15:00:00.000Z";
@@ -249,10 +251,10 @@ test("plg: plano pago não bloqueia, tira a marca e não promete cobrança", asy
   assert.equal(marcado.body.marca_facin, true);
   assert.equal(marcado.body.marca_linha, "Horário marcado com o facin");
 
-  const pago = await req("/api/owner/plano", {
+  const pago = await req("/api/suporte/plano", {
     method: "POST",
     body: JSON.stringify({ plano: "pago", usuarios_extras: 1, unidades_extras: 0 }),
-  }, em(TETO));
+  }, hdrSuporte(em(TETO)));
   assert.equal(pago.res.status, 200, JSON.stringify(pago.body));
   assert.equal(pago.body.plano, "pago");
   assert.equal(pago.body.origem, "manual");
@@ -293,7 +295,10 @@ test("plg: tenant A não enxerga nem altera o uso do tenant B", async () => {
   await req("/api/public/servicos");
   const criado = await req("/api/public/agendamentos", { method: "POST", body: booking() }, em(TETO));
   await concluir(req, criado.body.booking.id as number, TETO);
-  await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) }, em(TETO));
+  await req("/api/suporte/plano", {
+    method: "POST",
+    body: JSON.stringify({ plano: "pago" }),
+  }, hdrSuporte(em(TETO)));
 
   const b = await req("/api/owner/plano", undefined, { ...em(TETO), "x-facin-tenant": "unhas-b" });
   assert.equal(b.res.status, 200);
@@ -359,10 +364,10 @@ test("plg: grátis fecha recurso pago e segue lendo caixa, agenda e cadastro", a
   assert.equal(semSinal.res.status, 201, JSON.stringify(semSinal.body));
   assert.equal(semSinal.body.sinal_valor, 0);
 
-  const pago = await req("/api/owner/plano", {
+  const pago = await req("/api/suporte/plano", {
     method: "POST",
     body: JSON.stringify({ plano: "pago", unidades_extras: 1 }),
-  });
+  }, hdrSuporte());
   assert.equal(pago.res.status, 200);
   const venda = await req("/api/owner/produtos", {
     method: "POST",
@@ -383,6 +388,43 @@ test("plg: grátis fecha recurso pago e segue lendo caixa, agenda e cadastro", a
   });
   assert.equal(segunda.res.status, 201, JSON.stringify(segunda.body));
   assert.notEqual(segunda.body.tenant, "default");
+});
+
+test("plg: dono autenticado não vira o plano para pago; só o suporte com o token", async () => {
+  const { req } = setup();
+  const cad = await req("/api/auth/cadastro", {
+    method: "POST",
+    body: JSON.stringify({ email: "dona@unhas.test", senha: "senha123", nome_negocio: "Unhas da Dona" }),
+  });
+  assert.equal(cad.res.status, 201, JSON.stringify(cad.body));
+  const tenant = cad.body.tenant as string;
+  const dono = { authorization: `Bearer ${cad.body.token as string}`, "x-facin-tenant": tenant };
+
+  const tentativa = await req("/api/owner/plano", {
+    method: "POST",
+    body: JSON.stringify({ plano: "pago" }),
+  }, dono);
+  assert.equal(tentativa.res.status, 403);
+  const leitura = await req("/api/owner/plano", undefined, dono);
+  assert.equal(leitura.res.status, 200);
+  assert.equal(leitura.body.plano, "gratis");
+
+  const semSegredo = await req("/api/suporte/plano", {
+    method: "POST",
+    body: JSON.stringify({ plano: "pago" }),
+  }, { "x-facin-tenant": tenant });
+  assert.equal(semSegredo.res.status, 401);
+  const segueGratis = await req("/api/owner/plano", undefined, dono);
+  assert.equal(segueGratis.body.plano, "gratis");
+
+  const ativado = await req("/api/suporte/plano", {
+    method: "POST",
+    body: JSON.stringify({ plano: "pago" }),
+  }, hdrSuporte({ "x-facin-tenant": tenant }));
+  assert.equal(ativado.res.status, 200, JSON.stringify(ativado.body));
+  assert.equal(ativado.body.plano, "pago");
+  const depois = await req("/api/owner/plano", undefined, dono);
+  assert.equal(depois.body.plano, "pago");
 });
 
 test("plg: relógio de teste não vale sem a flag, e o header não muda o mês real", async () => {

@@ -194,8 +194,11 @@ test("API: transições de status e conclusão com comissão travada", async () 
 });
 
 test("API: venda de produto baixa o estoque, nunca negativo", async () => {
-  const { req } = setup();
-  const plano = await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) });
+  const { req } = setup({ FACIN_SUPORTE_TOKEN: "segredo-do-suporte" });
+  const plano = await req("/api/suporte/plano", {
+    method: "POST",
+    body: JSON.stringify({ plano: "pago" }),
+  }, { "x-facin-suporte": "segredo-do-suporte" });
   assert.equal(plano.res.status, 200);
   const created = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   const id = created.body.booking.id as number;

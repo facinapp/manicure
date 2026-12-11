@@ -12,6 +12,7 @@ import { retencaoRoutes } from "./routes/retencao.ts";
 import { mensagensRoutes } from "./routes/mensagens.ts";
 import { registerPrivacidadeRoute } from "./routes/privacidade.ts";
 import { ensurePlg } from "./lib/plg.ts";
+import { suporteRoutes } from "./routes/suporte.ts";
 
 export type Env = {
   Bindings: {
@@ -26,6 +27,8 @@ export type Env = {
     FACIN_JWT_SECRET?: string;
     /** Só para testes. Ausente em produção: o header de relógio é ignorado. */
     FACIN_TEST_CLOCK?: string;
+    /** Segredo da ativação manual. Ausente: POST /api/suporte/plano fica desligado. */
+    FACIN_SUPORTE_TOKEN?: string;
     CF_ACCESS_TEAM_DOMAIN?: string;
     CF_ACCESS_AUD?: string;
   };
@@ -85,7 +88,9 @@ export function createApp(): Hono<Env> {
   // /agendar, a /p/<slug> e a /privacidade NUNCA passam por aqui.
   app.use("/api/*", async (c, next) => {
     const path: string = c.req.path || "";
-    if (path.startsWith("/api/public/") || ABERTO.includes(path)) {
+    // /api/suporte/* não usa o login da dona: o segredo FACIN_SUPORTE_TOKEN
+    // é a única chave, no header x-facin-suporte.
+    if (path.startsWith("/api/public/") || path.startsWith("/api/suporte/") || ABERTO.includes(path)) {
       await next();
       return;
     }
@@ -109,6 +114,7 @@ export function createApp(): Hono<Env> {
   app.route("/", lembretesRoutes);
   app.route("/", retencaoRoutes);
   app.route("/", mensagensRoutes);
+  app.route("/", suporteRoutes);
 
   return app;
 }

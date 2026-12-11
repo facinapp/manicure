@@ -19,7 +19,7 @@ import {
 } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, cancelarFilaPendente } from "../lib/lembretes.ts";
 import { ensureSeeded } from "../seed.ts";
-import { avaliarPlano, definirPlano, exigirPago, registrarConclusao, relogioPedido, validarDefinicao, type RecursoPago } from "../lib/plg.ts";
+import { avaliarPlano, exigirPago, registrarConclusao, relogioPedido, type RecursoPago } from "../lib/plg.ts";
 
 export const ownerRoutes = new Hono();
 
@@ -346,14 +346,7 @@ ownerRoutes.get("/api/owner/plano", async (c) => {
 
 ownerRoutes.post("/api/owner/plano", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
-  const body = await c.req.json().catch(() => null) as {
-    plano?: unknown; usuarios_extras?: unknown; unidades_extras?: unknown;
-  } | null;
-  if (!body) return c.json({ error: "Dados inválidos." }, 400);
-  const parsed = validarDefinicao(body);
-  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-  const visao = await definirPlano(tenantId(c), parsed, relogioPedido(c));
-  return c.json(visao);
+  return c.json({ error: "A troca de plano é feita pelo suporte do facin. Nada muda por aqui." }, 403);
 });
 
 ownerRoutes.post("/api/owner/clientes/:id/pacote", async (c) => {
