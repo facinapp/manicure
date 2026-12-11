@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api, type Pacote } from "../api";
 import { formatBRL } from "../lib/format";
 import { EmptyState, ErrBanner, ErrorState, LoadingSkeleton, OkBanner, ScreenHeader } from "./ui/states";
+import { NotaRecurso, type PlanoVisao } from "./plano-faixa";
 
 const vazio = { nome: "", sessoes_inclusas: 4, preco: 120, validade_dias: 45, ativo: 1 };
 
@@ -16,6 +17,8 @@ export function PacotesView() {
   const [carregando, setCarregando] = useState(true);
   const [pronta, setPronta] = useState(false);
   const [salvando, setSalvando] = useState(false);
+  const [liberado, setLiberado] = useState(false);
+  const [avisoPlano, setAvisoPlano] = useState("");
 
   async function carregar() {
     setErro("");
@@ -23,6 +26,12 @@ export function PacotesView() {
     try {
       const d = await api<{ pacotes: Pacote[] }>("GET", "/api/owner/pacotes");
       setLista(d.pacotes);
+      try {
+        const plano = await api<PlanoVisao>("GET", "/api/owner/plano");
+        const rec = plano.recursos.find((r) => r.id === "pacotes");
+        setLiberado(!!rec?.liberado);
+        setAvisoPlano(rec?.texto ?? "");
+      } catch { /* a lista continua visível */ }
       setPronta(true);
     } catch (e) {
       setPronta(false);
@@ -98,12 +107,13 @@ export function PacotesView() {
       <ScreenHeader
         titulo="Pacotes"
         subtitulo="Sessões de unhas com crédito e validade."
-        acao={
+        acao={liberado ? (
           <button class="btn-primary" style={{ width: "auto", padding: "0 14px", height: 48 }} onClick={abrirNovo}>
             Novo
           </button>
-        }
+        ) : undefined}
       />
+      {!liberado && <NotaRecurso texto={avisoPlano} />}
       <ErrBanner mensagem={erro} />
       <OkBanner mensagem={ok} />
 
@@ -135,7 +145,7 @@ export function PacotesView() {
         </div>
       )}
 
-      {lista.length === 0 && !mostrarForm && (
+      {lista.length === 0 && !mostrarForm && liberado && (
         <EmptyState
           titulo="Nenhum pacote ainda"
           texto="Crie um pacote de sessões para a cliente voltar com crédito. Ex.: 4 manicures com validade de 45 dias."
@@ -148,7 +158,7 @@ export function PacotesView() {
         <div key={p.id} class="card" style={{ marginBottom: 12 }}>
           <button
             style={{ display: "block", width: "100%", textAlign: "left", background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", color: "inherit" }}
-            onClick={() => abrirEditar(p)}
+            onClick={() => { if (liberado) abrirEditar(p); }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
               <p style={{ margin: 0, fontWeight: 600 }}>{p.nome}{p.ativo ? "" : " (inativo)"}</p>
@@ -158,12 +168,14 @@ export function PacotesView() {
               {p.sessoes_inclusas} sessões · válido por {p.validade_dias} dias
             </p>
           </button>
-          <div class="touch-row">
-            <button class="btn-secondary" onClick={() => abrirEditar(p)}>Editar</button>
-            <button class="btn-secondary" onClick={() => alternarAtivo(p)}>
-              {p.ativo ? "Desativar" : "Reativar"}
-            </button>
-          </div>
+          {liberado && (
+            <div class="touch-row">
+              <button class="btn-secondary" onClick={() => abrirEditar(p)}>Editar</button>
+              <button class="btn-secondary" onClick={() => alternarAtivo(p)}>
+                {p.ativo ? "Desativar" : "Reativar"}
+              </button>
+            </div>
+          )}
         </div>
       ))}
     </div>

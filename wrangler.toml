@@ -7,6 +7,7 @@ compatibility_flags = ["nodejs_compat"]
 binding = "DB"
 database_name = "db-manicure"
 database_id = "210ed7e8-0daf-4f68-9512-a99e67488904"
+migrations_dir = "migrations"
 
 # Staging (workers.dev) — piloto, sem dado real. As vars que precisam de
 # valor real (FACIN_PIX_CHAVE, FACIN_WHATSAPP, FACIN_OWNER_PIN,

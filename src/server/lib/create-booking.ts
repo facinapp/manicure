@@ -16,6 +16,7 @@ import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts
 import { profissionalOcupada, profissionalFazServico } from "./bookings.ts";
 import { calcularSinal } from "./retencao.ts";
 import { buildPixPayload } from "./pix.ts";
+import { avaliarPlano } from "./plg.ts";
 
 export interface CreateBookingInput {
   tenant: string;
@@ -42,6 +43,9 @@ export interface CreateBookingResult {
   sinalValor?: number;
   sinalPix?: string;
   pixPayload?: string;
+  status?: number;
+  marcaFacin?: boolean;
+  marcaLinha?: string;
 }
 
 interface ServicoRow {
@@ -132,6 +136,9 @@ export async function createBooking(
     return { ok: false, error: "Horário indisponível para esta profissional." };
   }
 
+  const visao = await avaliarPlano(tenant, now);
+  if (!visao.pode_criar) return { ok: false, error: visao.erro_criacao, status: 403 };
+
   let cliente = await get<{ id: number; name: string }>(
     "SELECT id, name FROM clientes WHERE tenant_id = ? AND phone = ?",
     [tenant, telefone],
@@ -156,7 +163,8 @@ export async function createBooking(
     total = 0;
   }
 
-  const sinalValor = total > 0 ? calcularSinal(settings.sinal_tipo, settings.sinal_valor, total) : 0;
+  const sinalLiberado = visao.recursos.some((r) => r.id === "sinal_pix" && r.liberado);
+  const sinalValor = sinalLiberado && total > 0 ? calcularSinal(settings.sinal_tipo, settings.sinal_valor, total) : 0;
   const pixChave = typeof env.FACIN_PIX_CHAVE === "string" ? env.FACIN_PIX_CHAVE : "";
   const pixNome = typeof env.FACIN_PIX_NOME === "string" ? env.FACIN_PIX_NOME : "";
   const pixCidade = typeof env.FACIN_PIX_CIDADE === "string" ? env.FACIN_PIX_CIDADE : "";
@@ -193,6 +201,8 @@ export async function createBooking(
     sinalValor,
     sinalPix,
     pixPayload,
+    marcaFacin: visao.marca_facin,
+    marcaLinha: visao.marca_linha,
   };
 }
 

@@ -16,7 +16,7 @@ function nextWorkday(): string {
 function setup() {
   const { db } = makeTestDb();
   const app = createApp();
-  const env = { DB: db as never };
+  const env = { DB: db as never, FACIN_SUPORTE_TOKEN: "segredo-do-suporte" };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
     const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } }, env);
     const body = await res.json().catch(() => ({}));
@@ -106,6 +106,11 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
 
 test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1 crédito", async () => {
   const { req } = setup();
+  const plano = await req("/api/suporte/plano", {
+    method: "POST",
+    body: JSON.stringify({ plano: "pago" }),
+  }, { "x-facin-suporte": "segredo-do-suporte" });
+  assert.equal(plano.res.status, 200);
   const date = nextWorkday();
   const booked = await req("/api/public/agendamentos", {
     method: "POST",
@@ -143,6 +148,11 @@ test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1
 
 test("fase3: sinal fixo sem Pix configurado fica isento; com sinal, a fila é gerada", async () => {
   const { req } = setup();
+  const plano = await req("/api/suporte/plano", {
+    method: "POST",
+    body: JSON.stringify({ plano: "pago" }),
+  }, { "x-facin-suporte": "segredo-do-suporte" });
+  assert.equal(plano.res.status, 200);
   await req("/api/settings", {
     method: "PUT",
     body: JSON.stringify({ sinal_tipo: "fixo", sinal_valor: 10 }),
@@ -180,6 +190,11 @@ test("fase3: sinal fixo sem Pix configurado fica isento; com sinal, a fila é ge
 
 test("fase3: opt-out de WhatsApp não gera fila; retorno lista quem sumiu", async () => {
   const { req } = setup();
+  const plano = await req("/api/suporte/plano", {
+    method: "POST",
+    body: JSON.stringify({ plano: "pago" }),
+  }, { "x-facin-suporte": "segredo-do-suporte" });
+  assert.equal(plano.res.status, 200);
   const booked = await req("/api/public/agendamentos", {
     method: "POST",
     body: JSON.stringify({

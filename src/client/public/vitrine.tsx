@@ -13,14 +13,18 @@ export function Vitrine() {
   const [profissionais, setProfissionais] = useState<Profissional[]>([]);
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(true);
+  const [marca, setMarca] = useState(true);
+  const [linhaMarca, setLinhaMarca] = useState("Horário marcado com o facin");
 
   async function carregar() {
     setErro("");
     setCarregando(true);
     const qs = `?tenant=${encodeURIComponent(slug)}`;
     try {
-      const loja = await api<{ nome: string }>("GET", `/api/public/loja${qs}`);
+      const loja = await api<{ nome: string; marca_facin?: boolean; marca_linha?: string }>("GET", `/api/public/loja${qs}`);
       setNome(loja.nome || slug);
+      setMarca(loja.marca_facin !== false);
+      setLinhaMarca(loja.marca_linha ?? "");
       const s = await api<{ servicos: Servico[] }>("GET", `/api/public/servicos${qs}`);
       setServicos(s.servicos);
       const p = await api<{ profissionais: Profissional[] }>("GET", `/api/public/profissionais${qs}`);
@@ -55,7 +59,9 @@ export function Vitrine() {
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
       <header style={{ padding: "24px 0 8px" }}>
-        <p style={{ margin: 0, fontWeight: 700, fontSize: 28, color: "#12663D", letterSpacing: "-0.02em" }}>facin</p>
+        {marca && (
+          <p style={{ margin: 0, fontWeight: 700, fontSize: 28, color: "#12663D", letterSpacing: "-0.02em" }}>facin</p>
+        )}
         <h1 style={{ margin: "12px 0 8px", fontSize: 32, lineHeight: 1.15, letterSpacing: "-0.02em" }}>
           {nome || "Manicure"}
         </h1>
@@ -97,8 +103,8 @@ export function Vitrine() {
         </div>
       ))}
 
-      <footer style={{ marginTop: 32, paddingTop: 16, borderTop: "1px solid #D4CEC2", color: "#57534C", fontSize: 14 }}>
-        <p style={{ margin: 0 }}>manicure.facin.app é a plataforma de agendamento e gestão para manicures e nail designers.</p>
+      <footer style={{ marginTop: 32, paddingTop: 16, borderTop: "1px solid #D4CEC2", color: "#57534C", fontSize: 14, textAlign: "center" }}>
+        {marca && linhaMarca && <p class="marca-linha" style={{ marginTop: 0, borderTop: "none", paddingTop: 0 }}>{linhaMarca}</p>}
         <p style={{ margin: "8px 0 0" }}>
           <a href="/privacidade" style={{ color: "#12663D" }}>Política de Privacidade</a>
         </p>

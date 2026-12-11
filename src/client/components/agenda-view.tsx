@@ -4,6 +4,7 @@ import { api, type Agendamento } from "../api";
 import { formatBRL, formatPhone, hojeISO, statusPill } from "../lib/format";
 import { DateInput, formatDateInput, parseDateInput } from "./date-input";
 import { EmptyState, ErrBanner, ErrorState, LoadingSkeleton, OkBanner, ScreenHeader } from "./ui/states";
+import { NotaRecurso, PlanoFaixa, type PlanoVisao } from "./plano-faixa";
 
 export function AgendaView() {
   const [data, setData] = useState(hojeISO());
@@ -23,6 +24,8 @@ export function AgendaView() {
     nome: "", telefone: "", servico_id: 0, profissional_id: 0, hora: "10:00",
   });
   const [salvando, setSalvando] = useState(false);
+  const [visao, setVisao] = useState<PlanoVisao | null>(null);
+  const produtosLiberados = visao?.recursos.find((r) => r.id === "produtos")?.liberado === true;
 
   async function carregar(d: string) {
     setErro("");
@@ -131,11 +134,27 @@ export function AgendaView() {
         titulo="Agenda"
         subtitulo="Horários do dia, criação e status."
         acao={
-          <button class="btn-primary" style={{ width: "auto", padding: "0 14px", height: 48 }} onClick={() => { setMostrarNovo(true); setOk(""); setErro(""); }}>
+          <button
+            class="btn-primary"
+            style={{ width: "auto", padding: "0 14px", height: 48 }}
+            onClick={() => {
+              if (visao && !visao.pode_criar) {
+                setMostrarNovo(false);
+                setOk("");
+                setErro(visao.erro_criacao);
+                return;
+              }
+              setMostrarNovo(true);
+              setOk("");
+              setErro("");
+            }}
+          >
             Novo
           </button>
         }
       />
+
+      <PlanoFaixa onVisao={setVisao} />
 
       <div style={{ marginBottom: 16 }}>
         <DateInput
@@ -266,7 +285,12 @@ export function AgendaView() {
             )}
           </div>
 
-          {(detalhe.status === "confirmado" || detalhe.status === "concluido") && produtos.length > 0 && (
+          {(detalhe.status === "confirmado" || detalhe.status === "concluido") && produtos.length > 0 && !produtosLiberados && (
+            <div style={{ marginTop: 16 }}>
+              <NotaRecurso texto={visao?.recursos.find((r) => r.id === "produtos")?.texto ?? ""} />
+            </div>
+          )}
+          {(detalhe.status === "confirmado" || detalhe.status === "concluido") && produtos.length > 0 && produtosLiberados && (
             <div style={{ marginTop: 16, paddingTop: 16, borderTop: "1px solid var(--color-border-hairline)" }}>
               <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Lançar produto</p>
               <select class="field" value={produtoVenda.produto_id} onChange={(e) => setProdutoVenda({ ...produtoVenda, produto_id: Number((e.target as HTMLSelectElement).value) })}>

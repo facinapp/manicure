@@ -170,12 +170,14 @@ CREATE TABLE IF NOT EXISTS agendamentos (
   sinal_valor REAL NOT NULL DEFAULT 0,
   sinal_status TEXT NOT NULL DEFAULT '',
   sinal_pix TEXT DEFAULT '',
+  uso_mes TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now')),
   updated_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_agendamentos_tenant ON agendamentos(tenant_id);
 CREATE INDEX IF NOT EXISTS idx_agendamentos_tenant_date ON agendamentos(tenant_id, scheduled_date);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agendamentos_tenant_identifier ON agendamentos(tenant_id, identifier);
+CREATE INDEX IF NOT EXISTS idx_agendamentos_uso ON agendamentos(tenant_id, uso_mes);
 CREATE TABLE IF NOT EXISTS agendamento_produtos (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL DEFAULT 'default',
@@ -223,3 +225,25 @@ CREATE TABLE IF NOT EXISTS mensagem_envios (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_mensagem_envios_tenant ON mensagem_envios(tenant_id, mensagem_id);
+
+-- Plano da manicure e contador mensal de agendamentos concluídos.
+-- Mês em America/Sao_Paulo. uso_mes no agendamento torna a contagem
+-- idempotente: cada horário concluído entra uma vez.
+CREATE TABLE IF NOT EXISTS tenant_plano (
+  tenant_id TEXT PRIMARY KEY,
+  plano TEXT NOT NULL DEFAULT 'gratis' CHECK (plano IN ('gratis', 'pago')),
+  ativado_em TEXT,
+  origem TEXT NOT NULL DEFAULT 'manual',
+  carencia_inicio TEXT,
+  carencia_mes TEXT,
+  usuarios_extras INTEGER NOT NULL DEFAULT 0,
+  unidades_extras INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS uso_mensal (
+  tenant_id TEXT NOT NULL,
+  mes TEXT NOT NULL,
+  quantidade INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (tenant_id, mes)
+);
+CREATE INDEX IF NOT EXISTS idx_uso_mensal_tenant ON uso_mensal(tenant_id, mes);
