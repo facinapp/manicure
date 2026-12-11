@@ -14,6 +14,7 @@ import { getBookingByIdentifier, profissionalOcupada, profissionalFazServico, li
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
+import { avaliarPlano, relogioPedido } from "../lib/plg.ts";
 
 export const publicRoutes = new Hono();
 
@@ -29,6 +30,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
     "SELECT nome, whatsapp FROM tenants WHERE tenant_id = ?", [tenant],
   ).catch(() => null);
   const nome = settings.nome || tenantRow?.nome || shopFallback(c, settings.nome);
+  const visao = await avaliarPlano(tenant, relogioPedido(c));
   return c.json({
     tenant,
     nome,
@@ -38,6 +40,10 @@ publicRoutes.get("/api/public/loja", async (c) => {
     pix: {
       configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
     },
+    marca_facin: visao.marca_facin,
+    marca_linha: visao.marca_linha,
+    aceita_horario_novo: visao.pode_criar,
+    aviso_agenda: visao.aviso_publico,
   });
 });
 
@@ -218,8 +224,9 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
       origem: "agendamento_publico",
     },
     (c.env ?? {}) as Record<string, unknown>,
+    relogioPedido(c),
   );
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: result.error }, result.status === 403 ? 403 : 400);
   const settings = await getSettings(tenant);
   const shopName = shopFallback(c, settings.nome);
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
@@ -233,6 +240,8 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     sinal_valor: result.sinalValor,
     sinal_pix: result.sinalPix ?? "",
     pix_payload: result.pixPayload ?? "",
+    marca_facin: result.marcaFacin ?? true,
+    marca_linha: result.marcaLinha ?? "",
     booking,
   }, 201);
 });

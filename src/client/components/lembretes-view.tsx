@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api, type FilaItem } from "../api";
 import { formatDateInput } from "./date-input";
 import { EmptyState, ErrBanner, ErrorState, LoadingSkeleton, OkBanner, ScreenHeader } from "./ui/states";
+import { NotaRecurso } from "./plano-faixa";
 
 type RetornoItem = {
   cliente_id: number;
@@ -21,6 +22,7 @@ export function LembretesView() {
   const [ok, setOk] = useState("");
   const [carregando, setCarregando] = useState(true);
   const [pronta, setPronta] = useState(false);
+  const [horaFechada, setHoraFechada] = useState("");
 
   async function carregar() {
     setErro("");
@@ -28,8 +30,14 @@ export function LembretesView() {
     try {
       const f = await api<{ fila: FilaItem[] }>("GET", "/api/lembretes");
       setFila(f.fila);
-      const ret = await api<{ lista: RetornoItem[] }>("GET", "/api/retencao/retorno");
-      setRetorno(ret.lista);
+      try {
+        const ret = await api<{ lista: RetornoItem[] }>("GET", "/api/retencao/retorno");
+        setRetorno(ret.lista);
+        setHoraFechada("");
+      } catch (e) {
+        setRetorno([]);
+        setHoraFechada((e as Error).message);
+      }
       setPronta(true);
     } catch (e) {
       setPronta(false);
@@ -59,7 +67,7 @@ export function LembretesView() {
   const confirmacoes = fila.filter((f) => f.tipo === "confirmacao" && f.status === "pendente");
   const lembretes = fila.filter((f) => f.tipo === "lembrete" && f.status === "pendente");
   const pendentes = [...confirmacoes, ...lembretes];
-  const tudoVazio = pendentes.length === 0 && retorno.length === 0;
+  const tudoVazio = pendentes.length === 0 && retorno.length === 0 && !horaFechada;
 
   return (
     <div>
@@ -102,7 +110,8 @@ export function LembretesView() {
       ))}
 
       <h2 style={{ fontSize: 18, margin: "24px 0 12px" }}>Hora de voltar</h2>
-      {retorno.length === 0 && !tudoVazio && (
+      {horaFechada && <NotaRecurso texto={horaFechada} />}
+      {retorno.length === 0 && !tudoVazio && !horaFechada && (
         <p style={{ color: "var(--color-text-muted)" }}>Ninguém sumido por aqui.</p>
       )}
       {retorno.map((r) => (

@@ -61,14 +61,25 @@ export function Agendar() {
   const [sucesso, setSucesso] = useState<null | {
     identifier: string; credito_origem: string;
     total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
+    marca_facin?: boolean; marca_linha?: string;
   }>(null);
   const [gestao, setGestao] = useState(false);
   const [meus, setMeus] = useState<Agendamento[]>([]);
   const [telefoneGestao, setTelefoneGestao] = useState("");
+  const [marca, setMarca] = useState(true);
+  const [agendaFechada, setAgendaFechada] = useState(false);
+  const [avisoAgenda, setAvisoAgenda] = useState("");
 
   const qs = tenantParam ? `?tenant=${encodeURIComponent(tenantParam)}` : "";
 
   useEffect(() => {
+    api<{ marca_facin?: boolean; aceita_horario_novo?: boolean; aviso_agenda?: string }>("GET", `/api/public/loja${qs}`)
+      .then((loja) => {
+        setMarca(loja.marca_facin !== false);
+        setAgendaFechada(loja.aceita_horario_novo === false);
+        setAvisoAgenda(loja.aviso_agenda ?? "");
+      })
+      .catch(() => {});
     api<{ servicos: Servico[] }>("GET", `/api/public/servicos${qs}`)
       .then((d) => setServicos(d.servicos))
       .catch((e) => setErro(e.message));
@@ -174,7 +185,9 @@ export function Agendar() {
   if (sucesso && !gestao) {
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
-        <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
+        {sucesso.marca_facin !== false && (
+          <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
+        )}
         <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>Horário marcado</h1>
         <p style={{ color: "#4A4640", fontSize: 17 }}>
           Seu horário está reservado. A manicure confirma por WhatsApp.
@@ -226,6 +239,9 @@ export function Agendar() {
         <p style={{ marginTop: 16, textAlign: "center" }}>
           <a href={tenantParam ? `/p/${encodeURIComponent(tenantParam)}` : "/"} style={{ color: "#12663D" }}>Voltar</a>
         </p>
+        {sucesso.marca_facin !== false && sucesso.marca_linha && (
+          <p class="marca-linha">{sucesso.marca_linha}</p>
+        )}
       </div>
     );
   }
@@ -233,7 +249,9 @@ export function Agendar() {
   if (gestao) {
     return (
       <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
-        <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
+        {marca && (
+          <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
+        )}
         <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>Seus horários</h1>
         <p style={{ color: "#57534C", margin: "0 0 16px" }}>Consulte ou cancele com o telefone usado no agendamento.</p>
         {erro && (
@@ -279,8 +297,15 @@ export function Agendar() {
 
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
-      <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 4px" }}>facin</p>
+      {marca && (
+        <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 4px" }}>facin</p>
+      )}
       <h1 style={{ fontSize: 28, margin: "0 0 4px" }}>Agende seu horário</h1>
+      {agendaFechada && avisoAgenda && (
+        <p style={{ color: "#78440A", background: "#FBF0D9", border: "1px solid #D6A146", borderRadius: 12, padding: 12 }}>
+          {avisoAgenda}
+        </p>
+      )}
       <p style={{ color: "#57534C", margin: "0 0 20px" }}>
         {passo === 1 && "1 Serviço"}
         {passo === 2 && "2 Horário"}
@@ -480,7 +505,7 @@ export function Agendar() {
             </span>
           </label>
 
-          <button class="btn-primary" style={{ marginTop: 20 }} disabled={carregando || !termo} onClick={confirmar}>
+          <button class="btn-primary" style={{ marginTop: 20 }} disabled={carregando || !termo || agendaFechada} onClick={confirmar}>
             {carregando ? "Confirmando..." : "Confirmar agendamento"}
           </button>
         </div>

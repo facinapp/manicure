@@ -29,6 +29,7 @@ import { ensureOwnerAuthSecret } from "../lib/auth.ts";
 import { signOwnerToken, hashPin, verifyPin } from "../lib/owner-crypto.ts";
 import { seedTenant } from "../seed.ts";
 import { getSettings } from "../lib/settings.ts";
+import { exigirUnidadeExtra } from "../lib/plg.ts";
 
 export const authRoutes = new Hono();
 
@@ -161,6 +162,8 @@ authRoutes.post("/api/auth/access/cadastro", async (c) => {
 
 authRoutes.post("/api/auth/tenants", async (c) => {
   const tenant = tenantId(c);
+  const bloqueio = await exigirUnidadeExtra(tenant);
+  if (bloqueio) return c.json({ error: bloqueio }, 403);
   const body = await c.req.json().catch(() => null) as { nome_negocio?: string; nome_estudio?: string; email?: string } | null;
   const nomeNegocio = String(body?.nome_negocio ?? body?.nome_estudio ?? "").trim();
   const email = String(body?.email ?? "").trim().toLowerCase();
@@ -184,6 +187,7 @@ authRoutes.post("/api/auth/slug", async (c) => {
     "profissionais", "folgas_profissional", "servicos", "profissional_servicos", "clientes",
     "produtos", "pacotes", "pacotes_clientes", "agendamentos", "agendamento_produtos",
     "lembretes_fila", "mensagens_agendadas", "mensagem_envios", "configuracoes", "owner_auth",
+    "tenant_plano", "uso_mensal",
   ]) {
     await run(`UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, [slug, tenant]).catch(() => null);
   }

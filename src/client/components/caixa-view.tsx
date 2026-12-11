@@ -45,7 +45,7 @@ export function CaixaView() {
     <div>
       <ScreenHeader
         titulo="Caixa"
-        subtitulo="Entradas do dia, por forma de pagamento e comissão."
+        subtitulo="Entradas do dia, por forma de pagamento e comissão. O caixa do dia fica liberado. Fechamento de vários dias entra no plano pago."
       />
       <div style={{ marginBottom: 16 }}>
         <DateInput

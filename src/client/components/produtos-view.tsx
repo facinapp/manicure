@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import { api, type Produto } from "../api";
 import { formatBRL } from "../lib/format";
 import { EmptyState, ErrBanner, ErrorState, LoadingSkeleton, OkBanner, ScreenHeader } from "./ui/states";
+import { NotaRecurso, type PlanoVisao } from "./plano-faixa";
 
 const vazio = { name: "", brand: "", category: "", price: 0, cost: 0, stock: 0 };
 
@@ -16,6 +17,8 @@ export function ProdutosView() {
   const [carregando, setCarregando] = useState(true);
   const [pronta, setPronta] = useState(false);
   const [salvando, setSalvando] = useState(false);
+  const [liberado, setLiberado] = useState(false);
+  const [avisoPlano, setAvisoPlano] = useState("");
 
   async function carregar() {
     setErro("");
@@ -23,6 +26,12 @@ export function ProdutosView() {
     try {
       const d = await api<{ produtos: Produto[] }>("GET", "/api/owner/produtos");
       setLista(d.produtos);
+      try {
+        const plano = await api<PlanoVisao>("GET", "/api/owner/plano");
+        const rec = plano.recursos.find((r) => r.id === "produtos");
+        setLiberado(!!rec?.liberado);
+        setAvisoPlano(rec?.texto ?? "");
+      } catch { /* a lista continua visível */ }
       setPronta(true);
     } catch (e) {
       setPronta(false);
@@ -100,12 +109,13 @@ export function ProdutosView() {
       <ScreenHeader
         titulo="Produtos"
         subtitulo="Esmaltes, kits e estoque da manicure."
-        acao={
+        acao={liberado ? (
           <button class="btn-primary" style={{ width: "auto", padding: "0 14px", height: 48 }} onClick={abrirNovo}>
             Novo
           </button>
-        }
+        ) : undefined}
       />
+      {!liberado && <NotaRecurso texto={avisoPlano} />}
       <ErrBanner mensagem={erro} />
       <OkBanner mensagem={ok} />
 
@@ -142,7 +152,7 @@ export function ProdutosView() {
         </div>
       )}
 
-      {lista.length === 0 && !mostrarForm && (
+      {lista.length === 0 && !mostrarForm && liberado && (
         <EmptyState
           titulo="Nenhum produto ainda"
           texto="Cadastre esmaltes e itens da loja para vender no atendimento e acompanhar o estoque."
@@ -156,7 +166,7 @@ export function ProdutosView() {
           key={p.id}
           class="card"
           style={{ display: "block", width: "100%", textAlign: "left", marginBottom: 12, cursor: "pointer", fontFamily: "inherit", color: "inherit" }}
-          onClick={() => abrirEditar(p)}
+          onClick={() => { if (liberado) abrirEditar(p); }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
             <p style={{ margin: 0, fontWeight: 600 }}>{p.name}</p>

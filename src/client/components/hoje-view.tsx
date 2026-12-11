@@ -4,8 +4,9 @@ import { api, type Agendamento } from "../api";
 import { formatBRL, hojeISO, statusPill } from "../lib/format";
 import { DateInput, formatDateInput, parseDateInput } from "./date-input";
 import { EmptyState, ErrBanner, ErrorState, LoadingSkeleton, OkBanner, ScreenHeader } from "./ui/states";
+import { PlanoFaixa } from "./plano-faixa";
 
-export function HojeView(props: { onIrAgenda?: () => void; onIrLembretes?: () => void }) {
+export function HojeView(props: { onIrAgenda?: () => void; onIrLembretes?: () => void; onIrPlano?: () => void }) {
   const [data, setData] = useState(hojeISO());
   const [resumo, setResumo] = useState<null | {
     total: number; por_status: Record<string, number>; receita: number; proximos: Agendamento[];
@@ -65,6 +66,8 @@ export function HojeView(props: { onIrAgenda?: () => void; onIrLembretes?: () =>
           </button>
         }
       />
+
+      <PlanoFaixa onAbrir={props.onIrPlano} />
 
       <div style={{ marginBottom: 16 }}>
         <DateInput

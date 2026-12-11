@@ -10,6 +10,7 @@ import { LoginView } from "./components/login-view";
 import { MaisView } from "./components/mais-view";
 import { MessagesView } from "./components/messages-view";
 import { PacotesView } from "./components/pacotes-view";
+import { PlanoView } from "./components/plano-view";
 import { ProdutosView } from "./components/produtos-view";
 import { ServicosView } from "./components/servicos-view";
 import { SettingsView } from "./components/settings-view";
@@ -73,6 +74,7 @@ export function App() {
         <HojeView
           onIrAgenda={() => setAba("agenda")}
           onIrLembretes={() => setAba("lembretes")}
+          onIrPlano={() => setAba("plano")}
         />
       )}
       {aba === "agenda" && <AgendaView />}
@@ -84,6 +86,7 @@ export function App() {
       {aba === "lembretes" && <LembretesView />}
       {aba === "mensagens" && <MessagesView />}
       {aba === "ajustes" && <SettingsView />}
+      {aba === "plano" && <PlanoView />}
       {aba === "mais" && <MaisView onAbrir={setAba} />}
 
       <nav class="bottom-nav" aria-label="Navegação principal">

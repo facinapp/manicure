@@ -170,6 +170,9 @@ export function SettingsView() {
       </div>
 
       <h3 style={{ fontSize: 18, margin: "24px 0 12px" }}>Sinal via Pix</h3>
+      <p style={{ margin: "0 0 12px", color: "var(--color-text-muted)", fontSize: 14, lineHeight: 1.45 }}>
+        O sinal via Pix entra no plano pago, para alongamento e manutenção. No grátis o horário segue sem sinal. Quem confirma o Pix é você, no WhatsApp.
+      </p>
       <label class="label" htmlFor="cfg-sinal-tipo">Tipo de sinal</label>
       <select
         id="cfg-sinal-tipo" class="field"

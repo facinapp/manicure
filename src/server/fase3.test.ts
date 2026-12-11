@@ -106,6 +106,8 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
 
 test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1 crédito", async () => {
   const { req } = setup();
+  const plano = await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) });
+  assert.equal(plano.res.status, 200);
   const date = nextWorkday();
   const booked = await req("/api/public/agendamentos", {
     method: "POST",
@@ -143,6 +145,8 @@ test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1
 
 test("fase3: sinal fixo sem Pix configurado fica isento; com sinal, a fila é gerada", async () => {
   const { req } = setup();
+  const plano = await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) });
+  assert.equal(plano.res.status, 200);
   await req("/api/settings", {
     method: "PUT",
     body: JSON.stringify({ sinal_tipo: "fixo", sinal_valor: 10 }),
@@ -180,6 +184,8 @@ test("fase3: sinal fixo sem Pix configurado fica isento; com sinal, a fila é ge
 
 test("fase3: opt-out de WhatsApp não gera fila; retorno lista quem sumiu", async () => {
   const { req } = setup();
+  const plano = await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) });
+  assert.equal(plano.res.status, 200);
   const booked = await req("/api/public/agendamentos", {
     method: "POST",
     body: JSON.stringify({

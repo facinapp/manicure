@@ -11,6 +11,7 @@ import { lembretesRoutes } from "./routes/lembretes.ts";
 import { retencaoRoutes } from "./routes/retencao.ts";
 import { mensagensRoutes } from "./routes/mensagens.ts";
 import { registerPrivacidadeRoute } from "./routes/privacidade.ts";
+import { ensurePlg } from "./lib/plg.ts";
 
 export type Env = {
   Bindings: {
@@ -23,6 +24,8 @@ export type Env = {
     FACIN_WHATSAPP?: string;
     FACIN_OWNER_PIN?: string;
     FACIN_JWT_SECRET?: string;
+    /** Só para testes. Ausente em produção: o header de relógio é ignorado. */
+    FACIN_TEST_CLOCK?: string;
     CF_ACCESS_TEAM_DOMAIN?: string;
     CF_ACCESS_AUD?: string;
   };
@@ -69,6 +72,7 @@ export function createApp(): Hono<Env> {
       }
     }
     c.set("tenantId", tenant);
+    await ensurePlg();
     await ensureSeeded();
     await next();
   });

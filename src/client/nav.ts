@@ -10,6 +10,7 @@ export type Aba =
   | "lembretes"
   | "mensagens"
   | "ajustes"
+  | "plano"
   | "mais";
 
 export const NAV_PRINCIPAL: Array<{ id: Aba; label: string }> = [
@@ -21,6 +22,7 @@ export const NAV_PRINCIPAL: Array<{ id: Aba; label: string }> = [
 ];
 
 export const NAV_MAIS: Array<{ id: Aba; nome: string; texto: string }> = [
+  { id: "plano", nome: "Plano", texto: "Agendamentos do mês e o que está liberado" },
   { id: "hoje", nome: "Hoje", texto: "Resumo e próximos do dia" },
   { id: "agenda", nome: "Agenda", texto: "Horários, unhas e status" },
   { id: "clientes", nome: "Clientes", texto: "Fichas, esmalte e histórico" },

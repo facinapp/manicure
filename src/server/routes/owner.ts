@@ -19,6 +19,7 @@ import {
 } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, cancelarFilaPendente } from "../lib/lembretes.ts";
 import { ensureSeeded } from "../seed.ts";
+import { avaliarPlano, definirPlano, exigirPago, registrarConclusao, relogioPedido, validarDefinicao, type RecursoPago } from "../lib/plg.ts";
 
 export const ownerRoutes = new Hono();
 
@@ -34,6 +35,10 @@ async function guard(c: Parameters<typeof requireOwner>[0]) {
   const owner = await requireOwner(c);
   if (!owner) return null;
   return owner;
+}
+
+async function gateRecurso(c: Parameters<typeof requireOwner>[0], recurso: RecursoPago): Promise<string | null> {
+  return exigirPago(tenantId(c), recurso);
 }
 
 /* ---------- PIN da dona ---------- */
@@ -159,8 +164,9 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
       origem: "painel",
     },
     (c.env ?? {}) as Record<string, unknown>,
+    relogioPedido(c),
   );
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: result.error }, result.status === 403 ? 403 : 400);
   const settings = await getSettings(tenant);
   const shopName = shopFallback(c, settings.nome);
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
@@ -191,6 +197,7 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
       "UPDATE agendamentos SET status = 'concluido', forma_pagamento = ?, comissao_valor = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
       [forma, comissao, id, tenant],
     );
+    await registrarConclusao(tenant, id, relogioPedido(c));
     await cancelarFilaPendente(tenant, id);
   } else if (to === "cancelado") {
     await cancelBooking(tenant, id);
@@ -223,6 +230,8 @@ ownerRoutes.post("/api/owner/agendamentos/:id/sinal-confirmado", async (c) => {
 
 ownerRoutes.post("/api/owner/agendamentos/:id/produtos", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const bloqueio = await gateRecurso(c, "produtos");
+  if (bloqueio) return c.json({ error: bloqueio }, 403);
   const tenant = tenantId(c);
   const id = Number(c.req.param("id"));
   const body = await c.req.json().catch(() => null) as {
@@ -254,7 +263,13 @@ ownerRoutes.post("/api/owner/agendamentos/:id/produtos", async (c) => {
 
 /* ---------- Cadastros ---------- */
 
-function crud(table: string, cols: string[], required: string[], defaults: Record<string, unknown> = {}) {
+function crud(
+  table: string,
+  cols: string[],
+  required: string[],
+  defaults: Record<string, unknown> = {},
+  recurso?: RecursoPago,
+) {
   const r = new Hono();
   r.get("/", async (c) => {
     if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
@@ -265,6 +280,10 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
   });
   r.post("/", async (c) => {
     if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+    if (recurso) {
+      const bloqueio = await gateRecurso(c, recurso);
+      if (bloqueio) return c.json({ error: bloqueio }, 403);
+    }
     const tenant = tenantId(c);
     const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
     if (!body) return c.json({ error: "Dados inválidos." }, 400);
@@ -282,6 +301,10 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
   });
   r.put("/:id", async (c) => {
     if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+    if (recurso) {
+      const bloqueio = await gateRecurso(c, recurso);
+      if (bloqueio) return c.json({ error: bloqueio }, 403);
+    }
     const tenant = tenantId(c);
     const body = await c.req.json().catch(() => null) as Record<string, unknown> | null;
     if (!body) return c.json({ error: "Dados inválidos." }, 400);
@@ -296,6 +319,10 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
   });
   r.delete("/:id", async (c) => {
     if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+    if (recurso) {
+      const bloqueio = await gateRecurso(c, recurso);
+      if (bloqueio) return c.json({ error: bloqueio }, 403);
+    }
     const tenant = tenantId(c);
     await run(`DELETE FROM ${table} WHERE id = ? AND tenant_id = ?`, [Number(c.req.param("id")), tenant]);
     return c.json({ ok: true });
@@ -306,13 +333,33 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
 ownerRoutes.route("/api/owner/clientes", crud("clientes", ["name", "email", "phone", "nao_receber_whatsapp", "cor_esmalte", "preferencias", "observacoes"], ["name", "phone"], { email: "", nao_receber_whatsapp: 0, cor_esmalte: "", preferencias: "", observacoes: "" }));
 ownerRoutes.route("/api/owner/profissionais", crud("profissionais", ["name", "email", "title", "color", "comissao_percent"], ["name"], { email: "", title: "", color: "#12663D", comissao_percent: 0 }));
 ownerRoutes.route("/api/owner/servicos", crud("servicos", ["name", "description", "duration", "price", "color", "category"], ["name"], { description: "", color: "#12663D", category: "servico" }));
-ownerRoutes.route("/api/owner/produtos", crud("produtos", ["name", "brand", "category", "price", "cost", "stock"], ["name"], { brand: "", category: "", price: 0, cost: 0, stock: 0 }));
-ownerRoutes.route("/api/owner/pacotes", crud("pacotes", ["nome", "sessoes_inclusas", "preco", "validade_dias", "ativo"], ["nome"], { preco: 0, validade_dias: 30, ativo: 1 }));
+ownerRoutes.route("/api/owner/produtos", crud("produtos", ["name", "brand", "category", "price", "cost", "stock"], ["name"], { brand: "", category: "", price: 0, cost: 0, stock: 0 }, "produtos"));
+ownerRoutes.route("/api/owner/pacotes", crud("pacotes", ["nome", "sessoes_inclusas", "preco", "validade_dias", "ativo"], ["nome"], { preco: 0, validade_dias: 30, ativo: 1 }, "pacotes"));
 
 /* ---------- Pacotes da cliente ---------- */
 
+ownerRoutes.get("/api/owner/plano", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const visao = await avaliarPlano(tenantId(c), relogioPedido(c));
+  return c.json(visao);
+});
+
+ownerRoutes.post("/api/owner/plano", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const body = await c.req.json().catch(() => null) as {
+    plano?: unknown; usuarios_extras?: unknown; unidades_extras?: unknown;
+  } | null;
+  if (!body) return c.json({ error: "Dados inválidos." }, 400);
+  const parsed = validarDefinicao(body);
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+  const visao = await definirPlano(tenantId(c), parsed, relogioPedido(c));
+  return c.json(visao);
+});
+
 ownerRoutes.post("/api/owner/clientes/:id/pacote", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const bloqueio = await gateRecurso(c, "pacotes");
+  if (bloqueio) return c.json({ error: bloqueio }, 403);
   const tenant = tenantId(c);
   const clienteId = Number(c.req.param("id"));
   const body = await c.req.json().catch(() => null) as { pacote_id?: number; forma_pagamento?: string } | null;
