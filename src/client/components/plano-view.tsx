@@ -3,8 +3,10 @@ import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
 import { ErrBanner, ErrorState, LoadingSkeleton, OkBanner, ScreenHeader } from "./ui/states";
 import { PlanoVisao } from "./plano-faixa";
+import { AssinarThelinkpays, useThelinkpays } from "./assinar-thelinkpays";
 
 export function PlanoView() {
+  const tlp = useThelinkpays();
   const [visao, setVisao] = useState<PlanoVisao | null>(null);
   const [erro, setErro] = useState("");
   const [ok, setOk] = useState("");
@@ -93,6 +95,7 @@ export function PlanoView() {
         <p class="plano-linha-calma">{visao.aviso_painel}</p>
       )}
 
+      <AssinarThelinkpays estado={tlp} />
       <h2 class="plano-secao">Continua no grátis</h2>
       <ul class="plano-lista">
         {visao.gratis.map((item) => (
@@ -120,6 +123,7 @@ export function PlanoView() {
         ))}
       </ul>
 
+      {!tlp?.ligado && (<>
       <section class="plano-proposta">
         <div class="plano-proposta-top">
           <h2>Valores em proposta</h2>
@@ -181,6 +185,7 @@ export function PlanoView() {
           </div>
         )}
       </section>
+      </>)}
     </div>
   );
 }
