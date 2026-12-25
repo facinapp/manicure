@@ -52,6 +52,20 @@ export function HojeView(props: { onIrAgenda?: () => void; onIrLembretes?: () =>
     }
   }
 
+  // Horário do link público sai avulso: o pacote da cliente só é gasto aqui,
+  // por quem conhece a cliente.
+  async function descontarPacote(id: number) {
+    setErro("");
+    setOk("");
+    try {
+      await api("POST", `/api/owner/agendamentos/${id}/usar-pacote`);
+      setOk("Descontado do pacote da cliente.");
+      await carregar(data);
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
+
   if (carregando && !resumo) return <LoadingSkeleton titulo="Montando o dia..." linhas={4} />;
   if (!resumo && erro) return <ErrorState mensagem={erro} onRetry={() => carregar(data)} />;
 
@@ -160,6 +174,9 @@ export function HojeView(props: { onIrAgenda?: () => void; onIrLembretes?: () =>
                   </select>
                   <button class="btn-primary" style={{ flex: 1 }} onClick={() => mudarStatus(b.id, "concluido")}>Concluir</button>
                 </>
+              )}
+              {(b.status === "agendado" || b.status === "confirmado") && b.credito_origem !== "pacote" && b.origem === "agendamento_publico" && (
+                <button class="btn-secondary" onClick={() => descontarPacote(b.id)}>Descontar do pacote</button>
               )}
               {(b.status === "agendado" || b.status === "confirmado") && (
                 <button class="btn-secondary" onClick={() => mudarStatus(b.id, "cancelado")}>Cancelar</button>
