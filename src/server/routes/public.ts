@@ -7,16 +7,38 @@
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
-import { tenantId } from "../lib/tenancy.ts";
+import { tenantId, DEFAULT_TENANT } from "../lib/tenancy.ts";
 import { getSettings, horarioDoDia, isFolga, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
-import { getBookingByIdentifier, profissionalOcupada, profissionalFazServico, listBookingsForCliente } from "../lib/bookings.ts";
+import { getBookingByIdentifier, profissionalOcupada, profissionalFazServico } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
 import { avaliarPlano, relogioPedido } from "../lib/plg.ts";
+import { LIMITE_PUBLICO, LIMITE_CONSULTA, ipDoPedido, tentar, mensagemBloqueio } from "../core/limite.ts";
 
 export const publicRoutes = new Hono();
+
+// Manicure que não existe (sem linha em `tenants`, fora o piloto) responde
+// 404 antes de tudo: nenhuma rota aberta lê plano, conta uso nem cria linha
+// para um `?tenant=` inventado.
+publicRoutes.use("/api/public/*", async (c, next) => {
+  const tenant = tenantId(c);
+  if (tenant !== DEFAULT_TENANT && !(await get("SELECT 1 FROM tenants WHERE tenant_id = ?", [tenant]))) {
+    return c.json({ error: "Manicure não encontrada." }, 404);
+  }
+  await next();
+});
+
+/**
+ * Limite das rotas abertas (core/limite.ts, conta antes de fazer).
+ * Agendar: 10 por hora por IP em cada manicure (sem teto da manicure
+ * inteira, que deixaria qualquer um travar a agenda dela de fora).
+ * Consultar, cancelar e remarcar: 10 em 15 min por IP, somando tudo.
+ */
+function esperaDe(chave: string, regra: typeof LIMITE_PUBLICO): Promise<number> {
+  return tentar([[chave, regra]]);
+}
 
 function shopFallback(c: { env?: unknown }, tenant: string, settings: Awaited<ReturnType<typeof getSettings>>): Promise<string> {
   return nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
@@ -193,6 +215,8 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
 publicRoutes.post("/api/public/agendamentos", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
+  const espera = await esperaDe(`pub:${tenant}:${ipDoPedido(c)}`, LIMITE_PUBLICO);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const body = await c.req.json().catch(() => null) as {
     nome?: string; telefone?: string; email?: string; servico_id?: number;
     profissional_id?: number; data?: string; hora?: string; observacoes?: string;
@@ -240,6 +264,9 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
       observacoes: body.observacoes ?? "",
       termoAceito: body.termo_aceito === true,
       origem: "agendamento_publico",
+      // Pelo link, quem digita o telefone pode não ser a dona dele: nunca
+      // renomeia a ficha nem gasta o pacote dela. A dona desconta no painel.
+      publico: true,
     },
     (c.env ?? {}) as Record<string, unknown>,
     relogioPedido(c),
@@ -253,7 +280,6 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
   return c.json({
     ok: true,
     identifier: result.identifier,
-    credito_origem: result.creditoOrigem,
     total: result.total,
     sinal_valor: result.sinalValor,
     sinal_pix: result.sinalPix ?? "",
@@ -263,30 +289,37 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     // Ids internos e o status do sinal vão só para quem acabou de criar o horário.
     booking: booking
       ? {
-        id: booking.id, cliente_id: booking.cliente_id, sinal_status: booking.sinal_status,
+        id: booking.id, sinal_status: booking.sinal_status,
         ...agendamentoPublico(booking as unknown as Record<string, unknown>),
       }
       : null,
   }, 201);
 });
 
-publicRoutes.get("/api/public/meus-agendamentos", async (c) => {
-  await ensureSeeded();
+/**
+ * Consulta de UM agendamento: código E telefone, os dois. Não existe lista
+ * por telefone (com só o telefone, qualquer um veria e cancelaria o horário
+ * de outra pessoa). A resposta é só data, hora, serviço, profissional e
+ * status. Telefone no corpo, fora da URL e dos logs.
+ */
+publicRoutes.post("/api/public/agendamentos/:id/consultar", async (c) => {
+  const espera = await esperaDe(`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const tenant = tenantId(c);
-  const telefone = digitsOnly(c.req.query("telefone") ?? "");
+  const body = await c.req.json().catch(() => null) as { telefone?: string } | null;
+  const telefone = digitsOnly(body?.telefone ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
-  const cliente = await get<{ id: number }>(
-    "SELECT id FROM clientes WHERE tenant_id = ? AND phone = ?", [tenant, telefone],
-  );
-  if (!cliente) return c.json({ agendamentos: [] });
-  // Rota aberta: quem sabe o telefone vê só o necessário para remarcar ou
-  // cancelar (agendamentoPublico).
-  const rows = await listBookingsForCliente(tenant, cliente.id);
-  return c.json({ agendamentos: rows.map((r) => agendamentoPublico(r as unknown as Record<string, unknown>)) });
+  const booking = await getBookingByIdentifier(tenant, c.req.param("id"));
+  if (!booking || booking.cliente_phone !== telefone) {
+    return c.json({ error: "Agendamento não encontrado." }, 404);
+  }
+  return c.json({ agendamento: agendamentoPublico(booking as unknown as Record<string, unknown>) });
 });
 
 publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
   await ensureSeeded();
+  const espera = await esperaDe(`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const tenant = tenantId(c);
   const identifier = c.req.param("id");
   const body = await c.req.json().catch(() => null) as { telefone?: string } | null;
@@ -305,6 +338,8 @@ publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
 
 publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   await ensureSeeded();
+  const espera = await esperaDe(`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const tenant = tenantId(c);
   const identifier = c.req.param("id");
   const body = await c.req.json().catch(() => null) as {

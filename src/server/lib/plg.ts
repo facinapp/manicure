@@ -8,6 +8,7 @@
  */
 import { get, query, run } from "../db.ts";
 import { PLG, formatarReais } from "./plg-config.ts";
+import { sincronizarPlano, thelinkpaysLigado } from "./thelinkpays.ts";
 
 export type PlanoCodigo = "gratis" | "pago";
 export type EstadoPlano = "dentro" | "carencia" | "bloqueado" | "pago";
@@ -135,7 +136,23 @@ function mensagemPublica(): string {
   return "A agenda não está recebendo horários novos agora. Os horários já marcados continuam valendo.";
 }
 
+/**
+ * Plano pago que veio do thelinkpays é conferido lá sempre que é lido (o
+ * SDK guarda a resposta por 1 min): quem cancelou a assinatura volta ao
+ * grátis no próximo pedido, sem depender de a dona abrir a tela do plano.
+ * Ativação manual do suporte não é tocada. thelinkpays fora do ar: fica
+ * como está.
+ */
 async function lerRow(tenant: string): Promise<PlanoRow> {
+  const row = await lerRowLocal(tenant);
+  if (row.plano === "pago" && row.origem === "thelinkpays" && thelinkpaysLigado()) {
+    await sincronizarPlano(tenant);
+    return lerRowLocal(tenant);
+  }
+  return row;
+}
+
+async function lerRowLocal(tenant: string): Promise<PlanoRow> {
   const row = await get<PlanoRow>(
     `SELECT plano, ativado_em, origem, carencia_inicio, carencia_mes, usuarios_extras, unidades_extras
      FROM tenant_plano WHERE tenant_id = ?`,

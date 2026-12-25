@@ -20,7 +20,8 @@ test("fase2: status sem PIN diz que não há PIN; painel sem token é 401", asyn
   const { req } = setup();
   const status = await req("/api/owner/status");
   assert.equal(status.res.status, 200);
-  assert.equal(status.body.hasPin, false);
+  // O status aberto não diz se a manicure tem PIN.
+  assert.equal(status.body.hasPin, undefined);
   // Sem PIN não há modo aberto: sem token, 401.
   const resumo = await req("/api/owner/resumo", undefined, { authorization: "" });
   assert.equal(resumo.res.status, 401);
@@ -60,7 +61,7 @@ test("fase2: com PIN criado, rotas da dona sem token são 401; com token, 200", 
   const pub = await req("/api/public/servicos");
   assert.equal(pub.res.status, 200);
   const status = await req("/api/owner/status");
-  assert.equal(status.body.hasPin, true);
+  assert.equal(status.body.hasPin, undefined);
 });
 
 test("fase2: configurações da manicure — ler, salvar, validar horários", async () => {

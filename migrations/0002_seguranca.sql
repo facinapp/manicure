@@ -8,9 +8,20 @@
 --    todas). O tenant piloto `default` continua com o Pix do Worker até
 --    cadastrar o próprio; as outras manicures cadastram o delas em Ajustes.
 --  - Troca de endereço registrada (só uma vez, antes do plano pago).
---  - Tabela de tentativas para o limite de login e cadastro.
+--  - Tabela de tentativas para o limite de login, cadastro e rotas públicas.
+--  - Linha em `tenants` para toda manicure antiga que só tinha owner_auth
+--    ou dados (as três últimas instruções).
+--
+-- Rode UMA vez. Os ALTER TABLE falham na segunda ("duplicate column").
 ALTER TABLE configuracoes ADD COLUMN pix_chave TEXT NOT NULL DEFAULT '';
 ALTER TABLE configuracoes ADD COLUMN pix_nome TEXT NOT NULL DEFAULT '';
 ALTER TABLE configuracoes ADD COLUMN pix_cidade TEXT NOT NULL DEFAULT '';
 ALTER TABLE tenants ADD COLUMN slug_trocado_em TEXT NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS tentativas_login (chave TEXT PRIMARY KEY, tentativas INTEGER NOT NULL DEFAULT 0, janela_inicio INTEGER NOT NULL DEFAULT 0, bloqueado_ate INTEGER NOT NULL DEFAULT 0);
+-- Manicure antiga (criada pelo setup de PIN de antes do cadastro) tem
+-- owner_auth e dados, mas não tem linha em `tenants`. Sem a linha, a troca
+-- de endereço e o cadastro achariam o endereço livre; as rotas públicas
+-- respondem 404. O piloto `default` fica de fora (endereço reservado).
+INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) SELECT tenant_id, '', '' FROM owner_auth WHERE tenant_id <> 'default' AND tenant_id NOT IN (SELECT tenant_id FROM tenants);
+INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) SELECT DISTINCT tenant_id, '', '' FROM clientes WHERE tenant_id <> 'default' AND tenant_id NOT IN (SELECT tenant_id FROM tenants);
+INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) SELECT DISTINCT tenant_id, '', '' FROM agendamentos WHERE tenant_id <> 'default' AND tenant_id NOT IN (SELECT tenant_id FROM tenants);

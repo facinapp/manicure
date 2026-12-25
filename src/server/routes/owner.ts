@@ -10,12 +10,9 @@ import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
-import {
-  LIMITE_CONTA, LIMITE_IP, ipDoPedido, segundosBloqueado, registrarTentativa,
-  limparTentativas, mensagemBloqueio,
-} from "../core/limite.ts";
+import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
-import { createBooking, cancelBooking } from "../lib/create-booking.ts";
+import { createBooking, cancelBooking, usarPacote } from "../lib/create-booking.ts";
 import {
   getBooking, listBookingsForDate, caixaDoDia, resumoDoDia,
   canTransition, calcularComissao,
@@ -67,23 +64,22 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
 ownerRoutes.post("/api/owner/login", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
-  const chaves = [`pin:${tenant}`, `ip:${ipDoPedido(c)}`];
-  const espera = await segundosBloqueado(chaves);
+  const chaveConta = `pin:${tenant}`;
+  // Conta a tentativa ANTES de conferir o PIN, numa instrução só: uma rajada
+  // em paralelo não passa do limite. Cada bloqueio seguido dobra (até 24 h),
+  // então adivinhar um PIN de 4 dígitos deixa de caber em semanas.
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const result = await loginOwnerPin(c, tenant, String(body?.pin ?? ""));
-  if (!result.ok) {
-    await registrarTentativa(chaves[0], LIMITE_CONTA);
-    await registrarTentativa(chaves[1], LIMITE_IP);
-    return c.json({ error: result.error }, 401);
-  }
-  await limparTentativas(chaves[0]);
+  if (!result.ok) return c.json({ error: result.error }, 401);
+  await limparTentativas(chaveConta);
   return c.json({ ok: true, token: result.token, tenant });
 });
 
+// Aberta: não diz se a manicure tem PIN (seria a lista de alvos para
+// adivinhar PIN). O painel não usa esse dado.
 ownerRoutes.get("/api/owner/status", async (c) => {
-  const tenant = tenantId(c);
-  const hasPin = await ownerHasPin(c, tenant);
-  return c.json({ tenant, hasPin });
+  return c.json({ tenant: tenantId(c) });
 });
 
 ownerRoutes.get("/api/owner/me", async (c) => {
@@ -243,6 +239,14 @@ ownerRoutes.post("/api/owner/agendamentos/:id/sinal-confirmado", async (c) => {
     "UPDATE agendamentos SET sinal_status = 'confirmado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
     [id, tenant],
   );
+  return c.json({ ok: true });
+});
+
+// Horário marcado pelo link público sai avulso; a dona desconta do pacote aqui.
+ownerRoutes.post("/api/owner/agendamentos/:id/usar-pacote", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const result = await usarPacote(tenantId(c), Number(c.req.param("id")), relogioPedido(c));
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
   return c.json({ ok: true });
 });
 

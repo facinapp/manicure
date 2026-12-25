@@ -293,6 +293,7 @@ test("plg: plano pago não bloqueia, tira a marca e não promete cobrança", asy
 
 test("plg: tenant A não enxerga nem altera o uso do tenant B", async () => {
   const { db, req } = setup();
+  await db.run("INSERT INTO tenants (tenant_id, nome) VALUES ('unhas-b', 'Unhas B')");
   await req("/api/public/servicos");
   const criado = await req("/api/public/agendamentos", { method: "POST", body: booking() }, em(TETO));
   await concluir(req, criado.body.booking.id as number, TETO);

@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS _meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL DEFAULT ''
 );
+-- Toda manicure tem linha aqui (o cadastro cria; a migração 0002 cria para
+-- as antigas). Um endereço está em uso se QUALQUER tabela tem linha com ele,
+-- não só esta: cadastro e troca de endereço nunca apagam nem herdam dados.
 CREATE TABLE IF NOT EXISTS tenants (
   tenant_id TEXT PRIMARY KEY,
   nome TEXT NOT NULL DEFAULT '',

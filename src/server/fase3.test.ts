@@ -37,6 +37,12 @@ async function loginAs(req: Awaited<ReturnType<typeof setup>>["req"], email: str
 
 const auth = (token: string) => ({ authorization: `Bearer ${token}` });
 
+/** A resposta pública não traz o id da cliente; a dona vê no painel. */
+async function clienteDoAgendamento(req: Awaited<ReturnType<typeof setup>>["req"], bookingId: number): Promise<number> {
+  const r = await req(`/api/owner/agendamentos/${bookingId}`);
+  return r.body.cliente_id as number;
+}
+
 test("fase3: cadastro cria tenant com seed próprio e slug único; login por e-mail e senha", async () => {
   const { req } = setup();
   const { token, tenant } = await loginAs(req, "dona@unhasflor.com", "senha123", "Unhas da Flor");
@@ -84,9 +90,11 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
   }, { ...auth(token), "x-facin-tenant": tenant });
   assert.equal(slug.res.status, 200);
   assert.equal(slug.body.tenant, "unhas-flor");
-  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-1111&tenant=unhas-flor");
-  assert.equal(meus.body.agendamentos.length, 1);
-  assert.equal(meus.body.agendamentos[0].identifier, "AGD-1");
+  const meu = await req("/api/public/agendamentos/AGD-1/consultar?tenant=unhas-flor", {
+    method: "POST", body: JSON.stringify({ telefone: "(81) 99999-1111" }),
+  });
+  assert.equal(meu.res.status, 200);
+  assert.equal(meu.body.agendamento.identifier, "AGD-1");
   const stale = await req("/api/auth/slug", {
     method: "POST",
     body: JSON.stringify({ slug: "default" }),
@@ -105,7 +113,7 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
   assert.equal(bad.res.status, 400);
 });
 
-test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1 crédito", async () => {
+test("fase3: pacote dá crédito — pelo painel custa R$ 0 e gasta 1 crédito; pelo link a dona desconta", async () => {
   const { req } = setup();
   const plano = await req("/api/suporte/plano", {
     method: "POST",
@@ -121,30 +129,48 @@ test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1
     }),
   });
   assert.equal(booked.res.status, 201);
-  const clienteId = booked.body.booking.cliente_id as number;
+  const clienteId = await clienteDoAgendamento(req, booked.body.booking.id as number);
   const compra = await req(`/api/owner/clientes/${clienteId}/pacote`, {
     method: "POST",
     body: JSON.stringify({ pacote_id: 1, forma_pagamento: "pix" }),
   });
   assert.equal(compra.res.status, 201);
-  const comPacote = await req("/api/public/agendamentos", {
+  // Pelo link público o pacote não é gasto: sai avulso, com o preço.
+  const peloLink = await req("/api/public/agendamentos", {
     method: "POST",
     body: JSON.stringify({
       nome: "Cliente Pacote", telefone: "(81) 99999-2222", servico_id: 1, profissional_id: 1,
       data: date, hora: "09:30", termo_aceito: true,
     }),
   });
-  assert.equal(comPacote.res.status, 201);
-  assert.equal(comPacote.body.credito_origem, "pacote");
-  assert.equal(comPacote.body.total, 0);
-  const pacotes = await req(`/api/owner/clientes/${clienteId}/pacotes`);
-  assert.equal(pacotes.body.pacotes[0].creditos_restantes, 3);
-  const cancel = await req(`/api/owner/agendamentos/${comPacote.body.booking.id}/status`, {
+  assert.equal(peloLink.res.status, 201);
+  assert.equal(peloLink.body.credito_origem, undefined);
+  assert.ok(peloLink.body.total > 0);
+  assert.equal((await req(`/api/owner/clientes/${clienteId}/pacotes`)).body.pacotes[0].creditos_restantes, 4);
+  // A dona desconta no painel, uma vez só.
+  const desconto = await req(`/api/owner/agendamentos/${peloLink.body.booking.id}/usar-pacote`, { method: "POST" });
+  assert.equal(desconto.res.status, 200, JSON.stringify(desconto.body));
+  assert.equal((await req(`/api/owner/agendamentos/${peloLink.body.booking.id}/usar-pacote`, { method: "POST" })).res.status, 409);
+  const detalhe = await req(`/api/owner/agendamentos/${peloLink.body.booking.id}`);
+  assert.equal(detalhe.body.credito_origem, "pacote");
+  assert.equal(detalhe.body.total, 0);
+  assert.equal((await req(`/api/owner/clientes/${clienteId}/pacotes`)).body.pacotes[0].creditos_restantes, 3);
+  // Pelo painel, o crédito é usado direto.
+  const comPacote = await req("/api/owner/agendamentos", {
+    method: "POST",
+    body: JSON.stringify({
+      nome: "Cliente Pacote", telefone: "(81) 99999-2222", servico_id: 1, profissional_id: 1,
+      data: date, hora: "11:00",
+    }),
+  });
+  assert.equal(comPacote.res.status, 201, JSON.stringify(comPacote.body));
+  assert.equal((await req(`/api/owner/clientes/${clienteId}/pacotes`)).body.pacotes[0].creditos_restantes, 2);
+  const cancel = await req(`/api/owner/agendamentos/${peloLink.body.booking.id}/status`, {
     method: "PATCH", body: JSON.stringify({ status: "cancelado" }),
   });
   assert.equal(cancel.res.status, 200);
   const depois = await req(`/api/owner/clientes/${clienteId}/pacotes`);
-  assert.equal(depois.body.pacotes[0].creditos_restantes, 4);
+  assert.equal(depois.body.pacotes[0].creditos_restantes, 3);
 });
 
 test("fase3: sinal fixo sem Pix configurado fica isento; com sinal, a fila é gerada", async () => {
@@ -203,8 +229,8 @@ test("fase3: opt-out de WhatsApp não gera fila; retorno lista quem sumiu", asyn
       data: nextWorkday(), hora: "08:00", termo_aceito: true,
     }),
   });
-  const clienteId = booked.body.booking.cliente_id as number;
   const bookingId = booked.body.booking.id as number;
+  const clienteId = await clienteDoAgendamento(req, bookingId);
   await req(`/api/owner/clientes/${clienteId}/opt-out`, {
     method: "POST", body: JSON.stringify({ nao_receber_whatsapp: true }),
   });

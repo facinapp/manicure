@@ -87,10 +87,11 @@ test("fluxo: cadastro, painel, agendamento público, cancelamento e ações do d
   const identifier = booked.body.identifier as string;
   const bookingId = booked.body.booking.id as number;
 
-  const meus = await req(
-    `/api/public/meus-agendamentos?tenant=${tenant}&telefone=(81)%2098888-7777`,
-  );
-  assert.equal(meus.body.agendamentos.length, 1);
+  const meu = await req(`/api/public/agendamentos/${identifier}/consultar?tenant=${tenant}`, {
+    method: "POST", body: JSON.stringify({ telefone: "(81) 98888-7777" }),
+  });
+  assert.equal(meu.res.status, 200);
+  assert.equal(meu.body.agendamento.identifier, identifier);
 
   const confirm = await req(`/api/owner/agendamentos/${bookingId}/status`, {
     method: "PATCH",

@@ -2,11 +2,13 @@
  * Criação de agendamento — a regra de negócio central da manicure.
  *
  * Valida: nome, telefone com DDD, serviço, profissional, data e hora,
- * termo aceito. Resolve a cliente pelo telefone (cria quando não existe).
+ * termo aceito. Resolve a cliente pelo telefone (cria quando não existe;
+ * pelo link público nunca renomeia a ficha que já existe).
  * Agenda individual: a duração do serviço bloqueia a agenda da
  * profissional; horário que invade outro atendimento é recusado.
  * Resolve o pagamento nesta ordem: crédito de pacote válido -> avulso
- * (preço do serviço). Sinal via Pix conforme as configurações, na chave
+ * (preço do serviço). Pelo link público é sempre avulso: o crédito do
+ * pacote só é descontado pela dona no painel (`usarPacote`). Sinal via Pix conforme as configurações, na chave
  * Pix da própria manicure (sem chave, o agendamento segue com
  * sinal_status=isento). FACIN_PIX_* do Worker só vale para o tenant piloto.
  */
@@ -31,6 +33,12 @@ export interface CreateBookingInput {
   observacoes?: string;
   termoAceito: boolean;
   origem?: string;
+  /**
+   * Pedido do link público. Quem digita o telefone pode não ser a dona
+   * dele, então: a ficha de uma cliente que já existe não é renomeada e o
+   * pacote dela não é gasto (a dona desconta no painel, `usarPacote`).
+   */
+  publico?: boolean;
 }
 
 export interface CreateBookingResult {
@@ -150,7 +158,7 @@ export async function createBooking(
       [tenant, nome, (input.email ?? "").trim(), telefone],
     );
     cliente = { id: Number(res.lastInsertRowid), name: nome };
-  } else if (cliente.name !== nome) {
+  } else if (!input.publico && cliente.name !== nome) {
     await run("UPDATE clientes SET name = ? WHERE id = ? AND tenant_id = ?", [nome, cliente.id, tenant]);
   }
 
@@ -158,7 +166,7 @@ export async function createBooking(
   let creditoOrigem = "avulso";
   let total = servico.price;
   let pacoteUsado: { id: number; creditos_restantes: number } | null = null;
-  pacoteUsado = await pacoteComCredito(tenant, cliente.id, hojeISO);
+  if (!input.publico) pacoteUsado = await pacoteComCredito(tenant, cliente.id, hojeISO);
   if (pacoteUsado) {
     creditoOrigem = "pacote";
     total = 0;
@@ -203,6 +211,39 @@ export async function createBooking(
     marcaFacin: visao.marca_facin,
     marcaLinha: visao.marca_linha,
   };
+}
+
+/**
+ * A dona desconta do pacote da cliente um agendamento avulso (feito pelo
+ * link público). Débito condicionado no UPDATE: o mesmo crédito não paga
+ * dois horários.
+ */
+export async function usarPacote(
+  tenant: string, bookingId: number, now: Date = new Date(),
+): Promise<{ ok: boolean; status?: 400 | 404 | 409; error?: string }> {
+  const booking = await get<{ id: number; status: string; credito_origem: string; cliente_id: number }>(
+    "SELECT id, status, credito_origem, cliente_id FROM agendamentos WHERE id = ? AND tenant_id = ?",
+    [bookingId, tenant],
+  );
+  if (!booking) return { ok: false, status: 404, error: "Agendamento não encontrado." };
+  if (booking.status === "cancelado") return { ok: false, status: 400, error: "Este agendamento foi cancelado." };
+  if (booking.credito_origem === "pacote") return { ok: false, status: 409, error: "Este horário já foi pago com o pacote." };
+  const pacote = await pacoteComCredito(tenant, booking.cliente_id, now.toISOString().slice(0, 10));
+  if (!pacote) return { ok: false, status: 409, error: "A cliente não tem pacote com crédito." };
+  const debito = await run(
+    "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
+    [pacote.id, tenant],
+  );
+  if (!debito.changes) return { ok: false, status: 409, error: "A cliente não tem pacote com crédito." };
+  const marcou = await run(
+    "UPDATE agendamentos SET credito_origem = 'pacote', total = 0, updated_at = datetime('now') WHERE id = ? AND tenant_id = ? AND credito_origem <> 'pacote'",
+    [bookingId, tenant],
+  );
+  if (!marcou.changes) {
+    await run("UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes + 1 WHERE id = ? AND tenant_id = ?", [pacote.id, tenant]);
+    return { ok: false, status: 409, error: "Este horário já foi pago com o pacote." };
+  }
+  return { ok: true };
 }
 
 /** Cancela um agendamento e devolve o crédito do pacote. */

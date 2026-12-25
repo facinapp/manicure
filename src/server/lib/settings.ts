@@ -119,7 +119,13 @@ export async function getSettings(tenant: string): Promise<Settings> {
     lembrete_janelas: string; retorno_dias: number; sinal_tipo: string;
     sinal_valor: number; pix_chave: string; pix_nome: string; pix_cidade: string;
   }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, pix_chave, pix_nome, pix_cidade FROM configuracoes WHERE tenant_id = ?", [tenant])
-    .catch(() => null);
+    // Só um banco sem a tabela cai no padrão. Coluna faltando (migração de
+    // segurança não aplicada) tem de dar erro, e não voltar em silêncio as
+    // configurações de todas as manicures ao padrão.
+    .catch((err: unknown) => {
+      if (/no such table/i.test(String((err as Error)?.message ?? err))) return null;
+      throw err;
+    });
   const base = defaultSettings();
   const fallbackNome = await tenantDisplayName(tenant);
   if (!row) {
