@@ -8,18 +8,36 @@
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { getSettings, horarioDoDia, isFolga } from "../lib/settings.ts";
+import { getSettings, horarioDoDia, isFolga, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
 import { getBookingByIdentifier, profissionalOcupada, profissionalFazServico, listBookingsForCliente } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
-import { digitsOnly, isValidPhoneBR, isValidDateBR, minutesToTime } from "../../shared/format.ts";
+import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
 import { avaliarPlano, relogioPedido } from "../lib/plg.ts";
 
 export const publicRoutes = new Hono();
 
-function shopFallback(c: { env?: Record<string, unknown> }, settingsNome: string): string {
-  return (c.env?.FACIN_SHOP_NAME as string) || settingsNome || "Manicure Piloto";
+function shopFallback(c: { env?: unknown }, tenant: string, settings: Awaited<ReturnType<typeof getSettings>>): Promise<string> {
+  return nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
+}
+
+/**
+ * O que uma rota aberta mostra de um agendamento: só o necessário para a
+ * cliente conferir, remarcar ou cancelar. Nada de observações, valores,
+ * Pix, nome ou telefone.
+ */
+function agendamentoPublico(r: Record<string, unknown> | null) {
+  if (!r) return null;
+  return {
+    identifier: r.identifier,
+    scheduled_date: r.scheduled_date,
+    start_time: r.start_time,
+    end_time: r.end_time,
+    status: r.status,
+    servico_name: r.servico_name ?? "",
+    profissional_name: r.profissional_name ?? "",
+  };
 }
 
 publicRoutes.get("/api/public/loja", async (c) => {
@@ -29,7 +47,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
   const tenantRow = await get<{ nome: string; whatsapp: string }>(
     "SELECT nome, whatsapp FROM tenants WHERE tenant_id = ?", [tenant],
   ).catch(() => null);
-  const nome = settings.nome || tenantRow?.nome || shopFallback(c, settings.nome);
+  const nome = settings.nome || tenantRow?.nome || await shopFallback(c, tenant, settings);
   const visao = await avaliarPlano(tenant, relogioPedido(c));
   return c.json({
     tenant,
@@ -38,7 +56,7 @@ publicRoutes.get("/api/public/loja", async (c) => {
     endereco: settings.endereco,
     horarios: settings.horarios,
     pix: {
-      configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
+      configurado: pixDaLoja(settings, tenant, c.env as Record<string, unknown> | undefined, nome) !== null,
     },
     marca_facin: visao.marca_facin,
     marca_linha: visao.marca_linha,
@@ -228,7 +246,7 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
   );
   if (!result.ok) return c.json({ error: result.error }, result.status === 403 ? 403 : 400);
   const settings = await getSettings(tenant);
-  const shopName = shopFallback(c, settings.nome);
+  const shopName = await shopFallback(c, tenant, settings);
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
   if (apt) await gerarFilaParaAgendamento(tenant, shopName, apt, settings.lembrete_janelas);
   const booking = await getBookingByIdentifier(tenant, result.identifier!);
@@ -242,7 +260,13 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     pix_payload: result.pixPayload ?? "",
     marca_facin: result.marcaFacin ?? true,
     marca_linha: result.marcaLinha ?? "",
-    booking,
+    // Ids internos e o status do sinal vão só para quem acabou de criar o horário.
+    booking: booking
+      ? {
+        id: booking.id, cliente_id: booking.cliente_id, sinal_status: booking.sinal_status,
+        ...agendamentoPublico(booking as unknown as Record<string, unknown>),
+      }
+      : null,
   }, 201);
 });
 
@@ -255,8 +279,10 @@ publicRoutes.get("/api/public/meus-agendamentos", async (c) => {
     "SELECT id FROM clientes WHERE tenant_id = ? AND phone = ?", [tenant, telefone],
   );
   if (!cliente) return c.json({ agendamentos: [] });
+  // Rota aberta: quem sabe o telefone vê só o necessário para remarcar ou
+  // cancelar (agendamentoPublico).
   const rows = await listBookingsForCliente(tenant, cliente.id);
-  return c.json({ agendamentos: rows });
+  return c.json({ agendamentos: rows.map((r) => agendamentoPublico(r as unknown as Record<string, unknown>)) });
 });
 
 publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
@@ -295,6 +321,13 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
     return c.json({ error: "Este agendamento não pode ser remarcado." }, 400);
   }
   const profissionalId = Number(body?.profissional_id ?? booking.profissional_id);
+  // A profissional do corpo tem de ser desta manicure.
+  const profissional = await get<{ id: number }>(
+    "SELECT id FROM profissionais WHERE id = ? AND tenant_id = ?", [profissionalId, tenant],
+  );
+  if (!profissional) return c.json({ error: "Profissional não encontrada." }, 400);
+  const hora = String(body?.hora ?? "");
+  if (!isValidTimeBR(hora)) return c.json({ error: "Hora inválida." }, 400);
   const servico = await get<{ duration: number }>(
     "SELECT duration FROM servicos WHERE id = ? AND tenant_id = ?", [booking.servico_id, tenant],
   );
@@ -302,7 +335,6 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   const settings = await getSettings(tenant);
   const dia = horarioDoDia(settings, String(body!.data));
   if (!dia) return c.json({ error: "A manicure não abre neste dia." }, 400);
-  const hora = String(body!.hora ?? "");
   if (hora < dia.inicio || hora >= dia.fim) return c.json({ error: "Horário fora do funcionamento." }, 400);
   const fimHora = minutesToTime(Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5)) + servico.duration);
   if (fimHora > dia.fim) return c.json({ error: "O serviço termina depois do fechamento." }, 400);
@@ -321,9 +353,9 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   );
   await limparFilaPendente(tenant, booking.id);
   const apt = await carregarAgendamentoFila(tenant, booking.id);
-  if (apt) await gerarFilaParaAgendamento(tenant, shopFallback(c, settings.nome), apt, settings.lembrete_janelas);
+  if (apt) await gerarFilaParaAgendamento(tenant, await shopFallback(c, tenant, settings), apt, settings.lembrete_janelas);
   const updated = await getBookingByIdentifier(tenant, identifier);
-  return c.json({ ok: true, booking: updated });
+  return c.json({ ok: true, booking: agendamentoPublico(updated as unknown as Record<string, unknown> | null) });
 });
 
 publicRoutes.get("/api/public/auth-config", async (c) => {
@@ -334,7 +366,7 @@ publicRoutes.get("/api/public/auth-config", async (c) => {
     google: true,
     emailSenha: true,
     pin: true,
-    shopName: settings.nome || shopFallback(c, settings.nome),
+    shopName: await shopFallback(c, tenant, settings),
   });
 });
 

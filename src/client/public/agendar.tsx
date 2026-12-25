@@ -273,7 +273,7 @@ export function Agendar() {
         </button>
         {meus.length === 0 && <p style={{ color: "#57534C", marginTop: 16 }}>Nenhum horário encontrado.</p>}
         {meus.map((b) => (
-          <div key={b.id} class="card" style={{ marginTop: 12 }}>
+          <div key={b.identifier} class="card" style={{ marginTop: 12 }}>
             <p style={{ margin: 0, fontWeight: 600 }}>{b.servico_name} · {b.identifier}</p>
             <p style={{ margin: "6px 0 0", color: "#4A4640", fontSize: 14 }}>
               {formatISODateBR(b.scheduled_date)} às {b.start_time} · {b.status}

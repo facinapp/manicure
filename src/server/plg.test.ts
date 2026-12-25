@@ -7,18 +7,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono } from "./test-helpers.ts";
 import { bindDatabase } from "./db.ts";
 import { mesEmSaoPaulo, registrarConclusao } from "./lib/plg.ts";
 import { PLG } from "./lib/plg-config.ts";
 
 function setup(envExtra: Record<string, unknown> = {}) {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
   const app = createApp();
   const env = { DB: db as never, FACIN_TEST_CLOCK: "1", FACIN_SUPORTE_TOKEN: SUPORTE, ...envExtra };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
     const res = await app.request(
       path,
-      { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } },
+      { ...init, headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) } },
       env,
     );
     const body = await res.json().catch(() => ({}));

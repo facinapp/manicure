@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS tenants (
   tenant_id TEXT PRIMARY KEY,
   nome TEXT NOT NULL DEFAULT '',
   whatsapp TEXT NOT NULL DEFAULT '',
+  -- Troca de endereço: uma vez só, antes do plano pago.
+  slug_trocado_em TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS tenant_contas (
@@ -54,6 +56,10 @@ CREATE TABLE IF NOT EXISTS configuracoes (
   retorno_dias INTEGER NOT NULL DEFAULT 30,
   sinal_tipo TEXT NOT NULL DEFAULT 'nenhum',
   sinal_valor REAL NOT NULL DEFAULT 0,
+  -- Pix da própria manicure (sem chave, a agenda não mostra Pix).
+  pix_chave TEXT NOT NULL DEFAULT '',
+  pix_nome TEXT NOT NULL DEFAULT '',
+  pix_cidade TEXT NOT NULL DEFAULT '',
   updated_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_configuracoes_tenant ON configuracoes(tenant_id);
@@ -247,3 +253,10 @@ CREATE TABLE IF NOT EXISTS uso_mensal (
   PRIMARY KEY (tenant_id, mes)
 );
 CREATE INDEX IF NOT EXISTS idx_uso_mensal_tenant ON uso_mensal(tenant_id, mes);
+-- Limite de tentativas de login e cadastro (core/limite.ts).
+CREATE TABLE IF NOT EXISTS tentativas_login (
+  chave TEXT PRIMARY KEY,
+  tentativas INTEGER NOT NULL DEFAULT 0,
+  janela_inicio INTEGER NOT NULL DEFAULT 0,
+  bloqueado_ate INTEGER NOT NULL DEFAULT 0
+);

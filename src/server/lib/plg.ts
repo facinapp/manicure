@@ -323,6 +323,11 @@ export async function exigirPago(tenant: string, recurso: RecursoPago): Promise<
   return ERRO_RECURSO[recurso];
 }
 
+/** O tenant está no plano pago? (troca de endereço só antes disso) */
+export async function planoEhPago(tenant: string): Promise<boolean> {
+  return (await lerRow(tenant)).plano === "pago";
+}
+
 /** Segunda unidade só com plano pago e o acréscimo registrado à mão. */
 export async function exigirUnidadeExtra(tenant: string): Promise<string | null> {
   const row = await lerRow(tenant);
