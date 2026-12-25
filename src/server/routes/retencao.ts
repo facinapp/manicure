@@ -5,7 +5,7 @@
 import { Hono } from "hono";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner } from "../lib/auth.ts";
-import { getSettings } from "../lib/settings.ts";
+import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { listarRetorno } from "../lib/retencao.ts";
 import { retornoMessage, waMeLink } from "../../shared/mensagens.ts";
 import { exigirPago } from "../lib/plg.ts";
@@ -26,7 +26,7 @@ retencaoRoutes.get("/api/retencao/retorno", async (c) => {
   const bloqueio = await exigirPago(tenant, "hora_de_voltar");
   if (bloqueio) return c.json({ error: bloqueio }, 403);
   const settings = await getSettings(tenant);
-  const shopName = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Manicure Piloto";
+  const shopName = await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const rows = await listarRetorno(tenant, settings.retorno_dias, todayISO());
   const lista = rows.map((r) => {
     const mensagem = retornoMessage({

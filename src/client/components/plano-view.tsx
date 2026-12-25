@@ -9,10 +9,8 @@ export function PlanoView() {
   const tlp = useThelinkpays();
   const [visao, setVisao] = useState<PlanoVisao | null>(null);
   const [erro, setErro] = useState("");
-  const [ok, setOk] = useState("");
+  const [ok] = useState("");
   const [carregando, setCarregando] = useState(true);
-  const [salvando, setSalvando] = useState(false);
-  const [confirmar, setConfirmar] = useState<null | "pago" | "gratis">(null);
 
   async function carregar() {
     setErro("");
@@ -29,24 +27,6 @@ export function PlanoView() {
   }
 
   useEffect(() => { carregar(); }, []);
-
-  async function registrar(plano: "pago" | "gratis") {
-    setErro("");
-    setOk("");
-    setSalvando(true);
-    try {
-      const v = await api<PlanoVisao>("POST", "/api/owner/plano", { plano });
-      setVisao(v);
-      setConfirmar(null);
-      setOk(plano === "pago"
-        ? "Plano pago registrado. Nada foi cobrado."
-        : "Voltou para o grátis. Nada foi cobrado.");
-    } catch (e) {
-      setErro((e as Error).message);
-    } finally {
-      setSalvando(false);
-    }
-  }
 
   if (carregando && !visao) return <LoadingSkeleton titulo="Abrindo o plano..." linhas={4} />;
   if (!visao) return <ErrorState mensagem={erro || "Não foi possível carregar o plano."} onRetry={carregar} />;
@@ -151,39 +131,8 @@ export function PlanoView() {
       <section class="plano-registro">
         <h2 class="plano-secao">Registro manual</h2>
         <p class="plano-linha-calma">
-          O suporte do facin marca o plano pago depois de combinar com você. Esta tela não cobra e não gera Pix.
+          O suporte do facin marca o plano pago depois de combinar com você. Por esta tela nada muda no plano: ela não cobra e não gera Pix.
         </p>
-        {confirmar === null && (
-          <div class="touch-row">
-            {visao.plano !== "pago" && (
-              <button class="btn-primary" type="button" onClick={() => { setConfirmar("pago"); setOk(""); }}>
-                Registrar plano pago
-              </button>
-            )}
-            {visao.plano === "pago" && (
-              <button class="btn-secondary" type="button" onClick={() => { setConfirmar("gratis"); setOk(""); }}>
-                Voltar ao grátis
-              </button>
-            )}
-          </div>
-        )}
-        {confirmar && (
-          <div class="plano-note warn">
-            <p>
-              {confirmar === "pago"
-                ? "Confirmo o registro manual do plano pago. Nenhum valor será debitado."
-                : "Confirmo a volta ao grátis. O teto de agendamentos do mês volta a valer. Nada é debitado."}
-            </p>
-            <div class="touch-row">
-              <button class="btn-primary" type="button" disabled={salvando} onClick={() => registrar(confirmar)}>
-                {salvando ? "Registrando..." : "Confirmar registro"}
-              </button>
-              <button class="btn-secondary" type="button" disabled={salvando} onClick={() => setConfirmar(null)}>
-                Cancelar
-              </button>
-            </div>
-          </div>
-        )}
       </section>
       </>)}
     </div>

@@ -12,7 +12,7 @@ void voltarDoThelinkpays();
 //   /          landing da manicure (vitrine + agendamento)
 //   /agendar   agenda pública em 3 passos
 //   /p/<slug>  página pública de uma manicure (um link por empresa)
-//   /painel    painel da dona (PIN na primeira entrada; modo piloto aberto)
+//   /painel    painel da dona (login pela conta ou PIN; sem token, tela de login)
 const path = window.location.pathname;
 if (path.startsWith("/agendar")) {
   render(<Agendar />, document.getElementById("app")!);

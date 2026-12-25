@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono } from "./test-helpers.ts";
 
 function isoOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -18,13 +19,13 @@ function nextWorkday(): string {
 }
 
 function setup() {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
   const app = createApp();
   const env = { DB: db as never };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
     const res = await app.request(
       path,
-      { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } },
+      { ...init, headers: { "content-type": "application/json", ...(await comoDono(sqlite, path, headers ?? {})) } },
       env,
     );
     const body = await res.json().catch(() => ({}));
@@ -86,10 +87,11 @@ test("fluxo: cadastro, painel, agendamento público, cancelamento e ações do d
   const identifier = booked.body.identifier as string;
   const bookingId = booked.body.booking.id as number;
 
-  const meus = await req(
-    `/api/public/meus-agendamentos?tenant=${tenant}&telefone=(81)%2098888-7777`,
-  );
-  assert.equal(meus.body.agendamentos.length, 1);
+  const meu = await req(`/api/public/agendamentos/${identifier}/consultar?tenant=${tenant}`, {
+    method: "POST", body: JSON.stringify({ telefone: "(81) 98888-7777" }),
+  });
+  assert.equal(meu.res.status, 200);
+  assert.equal(meu.body.agendamento.identifier, identifier);
 
   const confirm = await req(`/api/owner/agendamentos/${bookingId}/status`, {
     method: "PATCH",

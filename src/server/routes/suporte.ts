@@ -13,7 +13,8 @@ import { definirPlano, relogioPedido, validarDefinicao } from "../lib/plg.ts";
 export const suporteRoutes = new Hono();
 
 /** Comparação em tempo constante para o segredo do suporte. */
-function segredoConfere(esperado: string, recebido: string): boolean {
+export function segredoConfere(esperado: string, recebido: string): boolean {
+  if (!esperado) return false;
   const a = new TextEncoder().encode(esperado);
   const b = new TextEncoder().encode(recebido);
   let diff = a.length ^ b.length;

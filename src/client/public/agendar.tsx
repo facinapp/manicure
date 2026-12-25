@@ -59,13 +59,14 @@ export function Agendar() {
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
   const [sucesso, setSucesso] = useState<null | {
-    identifier: string; credito_origem: string;
+    identifier: string;
     total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
     marca_facin?: boolean; marca_linha?: string;
   }>(null);
   const [gestao, setGestao] = useState(false);
   const [meus, setMeus] = useState<Agendamento[]>([]);
   const [telefoneGestao, setTelefoneGestao] = useState("");
+  const [codigoGestao, setCodigoGestao] = useState("");
   const [marca, setMarca] = useState(true);
   const [agendaFechada, setAgendaFechada] = useState(false);
   const [avisoAgenda, setAvisoAgenda] = useState("");
@@ -132,7 +133,7 @@ export function Agendar() {
       const iso = parseDateBR(data);
       if (!iso) throw new Error("Data inválida.");
       const d = await api<{
-        identifier: string; credito_origem: string;
+        identifier: string;
         total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
       }>("POST", `/api/public/agendamentos${qs}`, {
         nome, telefone, email: email || undefined,
@@ -150,17 +151,22 @@ export function Agendar() {
   const servico = servicos.find((a) => a.id === servicoId);
   const profissional = profissionais.find((p) => p.id === profissionalId);
 
-  async function carregarMeus() {
+  // Consulta um horário pelo código E pelo telefone (não existe lista só
+  // pelo telefone: qualquer um que soubesse o número veria os horários).
+  async function carregarMeus(codigo = codigoGestao, tel = telefoneGestao) {
     setErro("");
     setCarregando(true);
     try {
-      const d = await api<{ agendamentos: Agendamento[] }>(
-        "GET",
-        `/api/public/meus-agendamentos?telefone=${encodeURIComponent(telefoneGestao)}${tenantParam ? `&tenant=${encodeURIComponent(tenantParam)}` : ""}`,
+      const d = await api<{ agendamento: Agendamento }>(
+        "POST",
+        `/api/public/agendamentos/${encodeURIComponent(codigo.trim().toUpperCase())}/consultar${qs}`,
+        { telefone: tel },
       );
-      setMeus(d.agendamentos);
+      setMeus(d.agendamento ? [d.agendamento] : []);
       setGestao(true);
     } catch (e) {
+      setMeus([]);
+      setGestao(true);
       setErro((e as Error).message);
     } finally {
       setCarregando(false);
@@ -174,7 +180,7 @@ export function Agendar() {
       await api("POST", `/api/public/agendamentos/${encodeURIComponent(identifier)}/cancelar${qs}`, {
         telefone: telefoneGestao,
       });
-      await carregarMeus();
+      await carregarMeus(identifier, telefoneGestao);
     } catch (e) {
       setErro((e as Error).message);
     } finally {
@@ -201,8 +207,7 @@ export function Agendar() {
             </p>
           )}
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
-            {sucesso.credito_origem === "pacote" && "Pago com o seu pacote de sessões."}
-            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)}. Pague na manicure.`}
+            {`Total: ${formatBRL(sucesso.total)}. Pague na manicure; se você tem pacote, ela desconta no atendimento.`}
           </p>
         </div>
         {sucesso.pix_payload && (
@@ -228,10 +233,11 @@ export function Agendar() {
           style={{ marginTop: 16 }}
           onClick={() => {
             setTelefoneGestao(telefone);
-            carregarMeus();
+            setCodigoGestao(sucesso.identifier);
+            carregarMeus(sucesso.identifier, telefone);
           }}
         >
-          Ver ou cancelar meus horários
+          Ver ou cancelar este horário
         </button>
         <a href={`/agendar${qs}`} class="btn-primary" style={{ textDecoration: "none", marginTop: 12 }}>
           Agendar outro horário
@@ -253,12 +259,20 @@ export function Agendar() {
           <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 8px" }}>facin</p>
         )}
         <h1 style={{ fontSize: 28, margin: "0 0 8px" }}>Seus horários</h1>
-        <p style={{ color: "#57534C", margin: "0 0 16px" }}>Consulte ou cancele com o telefone usado no agendamento.</p>
+        <p style={{ color: "#57534C", margin: "0 0 16px" }}>Consulte ou cancele com o código do horário e o telefone usado no agendamento.</p>
         {erro && (
           <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>
             {erro}
           </p>
         )}
+        <label class="label" htmlFor="codigo-gestao">Código do horário</label>
+        <input
+          id="codigo-gestao"
+          class="field"
+          placeholder="AGD-123-K7Q2MX"
+          value={codigoGestao}
+          onInput={(e) => setCodigoGestao((e.target as HTMLInputElement).value)}
+        />
         <label class="label" htmlFor="tel-gestao">Telefone com DDD</label>
         <input
           id="tel-gestao"
@@ -268,12 +282,12 @@ export function Agendar() {
           value={telefoneGestao}
           onInput={(e) => setTelefoneGestao(formatPhone((e.target as HTMLInputElement).value))}
         />
-        <button class="btn-secondary" style={{ marginTop: 12 }} disabled={carregando} onClick={carregarMeus}>
-          {carregando ? "Buscando..." : "Buscar horários"}
+        <button class="btn-secondary" style={{ marginTop: 12 }} disabled={carregando} onClick={() => carregarMeus()}>
+          {carregando ? "Buscando..." : "Buscar horário"}
         </button>
-        {meus.length === 0 && <p style={{ color: "#57534C", marginTop: 16 }}>Nenhum horário encontrado.</p>}
+        {meus.length === 0 && !erro && <p style={{ color: "#57534C", marginTop: 16 }}>Nenhum horário encontrado.</p>}
         {meus.map((b) => (
-          <div key={b.id} class="card" style={{ marginTop: 12 }}>
+          <div key={b.identifier} class="card" style={{ marginTop: 12 }}>
             <p style={{ margin: 0, fontWeight: 600 }}>{b.servico_name} · {b.identifier}</p>
             <p style={{ margin: "6px 0 0", color: "#4A4640", fontSize: 14 }}>
               {formatISODateBR(b.scheduled_date)} às {b.start_time} · {b.status}

@@ -38,7 +38,7 @@ const gratis = (account: string) => ({ account, plan: "free", state: null, valid
 test("pago no thelinkpays vira plano pago local", async (t) => {
   const { linha, chamadas } = preparar(t, () => ({ status: 200, body: pago("loja-a") }));
   const r = await sincronizarPlano("loja-a");
-  assert.deepEqual(r, { ligado: true, plano: "pago", origem: "thelinkpays" });
+  assert.deepEqual(r, { ligado: true, plano: "pago", origem: "thelinkpays", respondeu: true });
   assert.deepEqual(linha("loja-a"), { plano: "pago", origem: "thelinkpays" });
   assert.match(chamadas[0], /\/api\/sdk\/v1\/plan\?account=loja-a$/);
 });
@@ -80,7 +80,7 @@ test("link de assinatura vem do thelinkpays", async (t) => {
 test("sem a chave no Worker nada é chamado", async (t) => {
   const { chamadas } = preparar(t, () => ({ status: 200, body: pago("x") }));
   configurarThelinkpays({});
-  assert.deepEqual(await sincronizarPlano("loja-g"), { ligado: false, plano: "gratis", origem: "" });
+  assert.deepEqual(await sincronizarPlano("loja-g"), { ligado: false, plano: "gratis", origem: "", respondeu: false });
   assert.equal(await linkDeUpgrade("loja-g", "https://app.test/"), null);
   assert.equal(chamadas.length, 0);
 });

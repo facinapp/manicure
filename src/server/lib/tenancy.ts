@@ -15,10 +15,11 @@
  *   4. variável de ambiente `FACIN_TENANT_ID` (um tenant por deploy);
  *   5. `default` — o tenant do piloto, dono único.
  *
- * O `?tenant=` / header NÃO abrem dados da dona sozinhos nas fases com
- * auth: as rotas da dona passam a exigir token, e o token carrega o
- * tenant. O que o parâmetro alcança sem token são só as rotas públicas
- * (serviços, preços, horários), que já são públicas por natureza.
+ * O `?tenant=` / header NÃO abrem dados da dona sozinhos: as rotas da
+ * dona exigem token, e o token carrega o tenant e é assinado com o segredo
+ * desse tenant (lib/auth.ts). Não existe modo aberto. O que o parâmetro
+ * alcança sem token são só as rotas públicas (serviços, preços, horários),
+ * que já são públicas por natureza.
  */
 
 export const DEFAULT_TENANT = "default";

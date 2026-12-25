@@ -15,7 +15,7 @@
  * pedido, antes das rotas.
  */
 import { get, run } from "../db.ts";
-import { createThelinkpays, type Thelinkpays, type ThelinkpaysPlan } from "./thelinkpays-sdk.ts";
+import { createThelinkpays, type Thelinkpays, type ThelinkpaysPlan } from "../core/thelinkpays-sdk.ts";
 
 const TABELA = "tenant_plano";
 
@@ -29,6 +29,7 @@ export function configurarThelinkpays(env: Record<string, unknown> | undefined):
   if (chave === chaveAtual) return;
   chaveAtual = chave;
   cliente = null;
+  falhas.clear();
   if (!chave) return;
   try {
     cliente = createThelinkpays({ secret, baseUrl });
@@ -41,14 +42,28 @@ export function thelinkpaysLigado(): boolean {
   return cliente !== null;
 }
 
+/**
+ * Falha recente por tenant: o SDK guarda só as respostas boas. Sem isto,
+ * com o thelinkpays fora do ar, cada pedido de uma loja paga faria uma
+ * chamada externa (e um anônimo multiplicaria a lentidão).
+ */
+const FALHA_MS = 60 * 1000;
+const falhas = new Map<string, number>();
+
 /** Plano do tenant no thelinkpays, ou null quando desligado ou fora do ar. */
-export async function planoThelinkpays(tenant: string): Promise<ThelinkpaysPlan | null> {
+export async function planoThelinkpays(tenant: string, ignorarFalha = false): Promise<ThelinkpaysPlan | null> {
   if (!cliente) return null;
+  const falhou = falhas.get(tenant) ?? 0;
+  if (!ignorarFalha && falhou > Date.now()) return null;
   try {
-    return await cliente.plan(tenant);
+    const plano = await cliente.plan(tenant);
+    falhas.delete(tenant);
+    return plano;
   } catch (err) {
     const e = err as { status?: number; code?: string; message?: string };
     console.error("thelinkpays: plano indisponível", e.status ?? 0, e.code ?? "", e.message ?? "");
+    if (falhas.size > 5000) falhas.clear();
+    falhas.set(tenant, Date.now() + FALHA_MS);
     return null;
   }
 }
@@ -59,6 +74,8 @@ export interface SincronizacaoPlano {
   plano: "gratis" | "pago";
   /** De onde veio o plano local ('manual', 'thelinkpays'...). */
   origem: string;
+  /** O thelinkpays respondeu agora (false quando desligado ou fora do ar). */
+  respondeu: boolean;
 }
 
 async function linhaLocal(tenant: string): Promise<{ plano: string; origem: string }> {
@@ -75,7 +92,7 @@ async function linhaLocal(tenant: string): Promise<{ plano: string; origem: stri
  */
 export async function sincronizarPlano(tenant: string, atualizar = false): Promise<SincronizacaoPlano> {
   if (atualizar) cliente?.refresh(tenant);
-  const remoto = await planoThelinkpays(tenant);
+  const remoto = await planoThelinkpays(tenant, atualizar);
   try {
     if (remoto?.plan === "paid") {
       await run(`INSERT OR IGNORE INTO ${TABELA} (tenant_id) VALUES (?)`, [tenant]);
@@ -100,6 +117,7 @@ export async function sincronizarPlano(tenant: string, atualizar = false): Promi
     ligado: thelinkpaysLigado(),
     plano: local.plano === "pago" ? "pago" : "gratis",
     origem: local.origem,
+    respondeu: remoto !== null,
   };
 }
 
