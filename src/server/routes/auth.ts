@@ -9,8 +9,9 @@
  *     devolve token + tenant.
  *   - POST /api/auth/google: id_token do Google (GIS), conferido no Google
  *     (core/google.ts: assinatura, aud, iss, exp, e-mail verificado) ->
- *     conta pelo google_sub (pelo e-mail só a conta sem senha; e-mail com
- *     senha responde 409), cria o tenant quando é a primeira vez.
+ *     conta pelo google_sub, e só se o e-mail do Google é o da conta (pelo
+ *     e-mail só a conta sem senha; e-mail com senha responde 409), cria o
+ *     tenant quando é a primeira vez.
  *     Sem GOOGLE_CLIENT_ID, 503.
  *   - POST /api/auth/tenants: cria um tenant novo para a conta logada.
  *   - POST /api/auth/slug: troca o endereço do tenant uma vez só, antes do
@@ -18,8 +19,9 @@
  *
  * Limites (core/limite.ts, `tentar`: conta antes de conferir, numa
  * instrução só): login com 5 tentativas por e-mail ou 20 por IP em 15 min
- * bloqueia, e cada bloqueio seguido dobra; cadastro (e-mail ou Google) no
- * máximo 5 por IP por hora.
+ * bloqueia, cada bloqueio seguido dobra e há teto por dia; cadastro (e-mail
+ * ou Google) no máximo 5 por IP por hora; Google, 20 conferências por IP em
+ * 15 min.
  *
  * O token é sempre um JWT HMAC assinado com o `jwt_secret` da linha
  * `owner_auth` do tenant. O login por conta nunca depende do PIN do painel.
@@ -31,7 +33,7 @@ import { ensureOwnerAuthSecret, requireOwner } from "../lib/auth.ts";
 import { signOwnerToken, hashPin, verifyPin, hashLegado, generateJwtSecret } from "../core/cripto.ts";
 import { verificarIdTokenGoogle } from "../core/google.ts";
 import {
-  LIMITE_CONTA, LIMITE_IP, LIMITE_CADASTRO, ipDoPedido, tentar, limparTentativas, mensagemBloqueio,
+  LIMITE_CONTA, LIMITE_IP, LIMITE_CADASTRO, LIMITE_CONSULTA, ipDoPedido, tentar, limparTentativas, mensagemBloqueio,
 } from "../core/limite.ts";
 import { seedTenant } from "../seed.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
@@ -68,6 +70,9 @@ const TABELAS_DO_TENANT = [
  */
 async function situacaoDoEndereco(slug: string): Promise<"livre" | "solto" | "ocupado"> {
   if (await get("SELECT 1 FROM tenants WHERE tenant_id = ?", [slug])) return "ocupado";
+  // Endereço que uma manicure deixou ao trocar fica reservado para sempre:
+  // links, cartões e QR antigos e a conta no thelinkpays usam esse nome.
+  if (await get("SELECT 1 FROM slugs_antigos WHERE slug = ?", [slug])) return "ocupado";
   for (const tabela of TABELAS_DO_TENANT) {
     if (tabela === "tenant_plano" || tabela === "uso_mensal") continue;
     if (await get(`SELECT 1 FROM ${tabela} WHERE tenant_id = ? LIMIT 1`, [slug])) return "ocupado";
@@ -178,6 +183,9 @@ authRoutes.post("/api/auth/google", async (c) => {
     return c.json({ error: "O login com Google ainda não foi configurado — entre com e-mail e senha." }, 503);
   }
   const body = await c.req.json().catch(() => null) as { id_token?: string; nome_negocio?: string; nome_estudio?: string } | null;
+  // Cada pedido dispara uma conferência no Google: limite por IP antes dela.
+  const esperaGoogle = await tentar([[`google:${ipDoPedido(c)}`, LIMITE_CONSULTA]]);
+  if (esperaGoogle > 0) return c.json({ error: mensagemBloqueio(esperaGoogle) }, 429);
   const claims = await verificarIdTokenGoogle(clientId, String(body?.id_token ?? ""));
   if (!claims) return c.json({ error: "Não consegui confirmar sua conta Google — tente de novo." }, 401);
   // A conta do Google entra só pelo google_sub. Pelo e-mail, só liga uma
@@ -185,10 +193,16 @@ authRoutes.post("/api/auth/google", async (c) => {
   // e-mail já tem senha, quem criou essa senha pode não ser a dona do e-mail
   // (o cadastro não confirma o e-mail): ligar aqui entregaria a manicure
   // dela a quem a pré-cadastrou. Nesse caso, 409: entre com a senha.
-  const porSub = await get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
+  const porSub = await get<{ tenant_id: string; email: string }>(
+    "SELECT tenant_id, email FROM tenant_contas WHERE google_sub = ? AND google_sub <> ''", [claims.sub],
   );
   if (porSub) {
+    // O google_sub pode ter sido plantado pelo código antigo (que gravava o
+    // sub de um token sem assinatura em qualquer conta). Só entra se o
+    // e-mail verificado do Google é o e-mail da conta.
+    if (String(porSub.email ?? "").trim().toLowerCase() !== String(claims.email ?? "").trim().toLowerCase()) {
+      return c.json({ error: "Esta conta Google não confere com o e-mail da conta. Entre com e-mail e senha." }, 409);
+    }
     const token = await issueToken(porSub.tenant_id);
     return c.json({ ok: true, token, tenant: porSub.tenant_id });
   }
@@ -257,7 +271,12 @@ authRoutes.post("/api/auth/slug", async (c) => {
   // Lê o plano no thelinkpays agora (sem cache): uma assinatura paga que o
   // painel ainda não sincronizou também barra a troca, senão ela ficaria
   // presa ao endereço antigo, livre para outra pessoa pegar.
-  await sincronizarPlano(tenant, true);
+  const sinc = await sincronizarPlano(tenant, true);
+  // thelinkpays ligado e fora do ar: não dá para saber se há assinatura paga
+  // presa a este endereço. Recusa agora; a dona tenta de novo depois.
+  if (sinc.ligado && !sinc.respondeu) {
+    return c.json({ error: "Não consegui conferir o plano agora. Tente trocar o endereço daqui a alguns minutos." }, 503);
+  }
   if (await planoEhPago(tenant)) {
     return c.json({ error: "Com o plano pago ativo, a troca de endereço é feita pelo suporte." }, 403);
   }
@@ -267,7 +286,26 @@ authRoutes.post("/api/auth/slug", async (c) => {
   const situacao = await situacaoDoEndereco(slug);
   if (situacao === "ocupado") return c.json({ error: "Este endereço já está em uso." }, 409);
   if (situacao === "solto") await limparEnderecoSolto(slug);
-  await run("UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ?", [slug, tenant]);
+  // Reserva o endereço antigo ANTES de mover: não há instante em que ele
+  // fique livre para um cadastro. A chave primária barra a segunda troca
+  // em paralelo da mesma manicure.
+  const reservou = await run(
+    "INSERT OR IGNORE INTO slugs_antigos (slug, tenant_id) VALUES (?, ?)", [tenant, slug],
+  );
+  if (!reservou.changes) {
+    return c.json({ error: "O endereço já foi trocado uma vez. Para trocar de novo, fale com o suporte." }, 403);
+  }
+  // Condicionado a nunca ter trocado: duas trocas ao mesmo tempo não partem
+  // a manicure em duas. Se o endereço novo foi tomado no meio, a chave
+  // primária de `tenants` falha antes de mover qualquer tabela.
+  const moveu = await run(
+    "UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ? AND slug_trocado_em = ''",
+    [slug, tenant],
+  ).catch(() => ({ changes: 0 }));
+  if (!moveu.changes) {
+    await run("DELETE FROM slugs_antigos WHERE slug = ? AND tenant_id = ?", [tenant, slug]);
+    return c.json({ error: "Este endereço já está em uso." }, 409);
+  }
   for (const table of TABELAS_DO_TENANT) {
     await run(`UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, [slug, tenant]);
   }

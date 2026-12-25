@@ -39,6 +39,12 @@ export interface CreateBookingInput {
    * pacote dela não é gasto (a dona desconta no painel, `usarPacote`).
    */
   publico?: boolean;
+  /**
+   * Chamado depois de o pedido passar em todas as validações e logo antes
+   * de gravar (o link público conta o limite aqui: erro de formulário ou
+   * horário ocupado não pesam). Devolvendo um erro, nada é gravado.
+   */
+  antesDeGravar?: () => Promise<{ error: string; status: 429 } | null>;
 }
 
 export interface CreateBookingResult {
@@ -52,7 +58,7 @@ export interface CreateBookingResult {
   sinalValor?: number;
   sinalPix?: string;
   pixPayload?: string;
-  status?: number;
+  status?: 403 | 409 | 429;
   marcaFacin?: boolean;
   marcaLinha?: string;
 }
@@ -147,6 +153,10 @@ export async function createBooking(
 
   const visao = await avaliarPlano(tenant, now);
   if (!visao.pode_criar) return { ok: false, error: visao.erro_criacao, status: 403 };
+  if (input.antesDeGravar) {
+    const barrado = await input.antesDeGravar();
+    if (barrado) return { ok: false, error: barrado.error, status: barrado.status };
+  }
 
   let cliente = await get<{ id: number; name: string }>(
     "SELECT id, name FROM clientes WHERE tenant_id = ? AND phone = ?",
@@ -184,19 +194,39 @@ export async function createBooking(
   const sinalStatus = sinalValor <= 0 ? "isento" : pixPayload ? "pendente" : "isento";
 
   const identifier = await nextBookingIdentifier();
+  // Grava só se o horário continua livre, na MESMA instrução que confere:
+  // dois pedidos ao mesmo tempo para o mesmo horário não passam os dois.
   const res = await run(
     `INSERT INTO agendamentos (tenant_id, identifier, cliente_id, servico_id, profissional_id, scheduled_date, start_time, end_time, status, origem, observacoes, termo_aceito, total, credito_origem, sinal_valor, sinal_status, sinal_pix)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'agendado', ?, ?, 1, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'agendado', ?, ?, 1, ?, ?, ?, ?, ?
+     WHERE NOT EXISTS (
+       SELECT 1 FROM agendamentos
+       WHERE tenant_id = ? AND profissional_id = ? AND scheduled_date = ?
+         AND status IN ('agendado', 'confirmado', 'concluido')
+         AND start_time < ? AND end_time > ?
+     )`,
     [tenant, identifier, cliente.id, servico.id, profissional.id, input.data, input.hora, fimHora,
      input.origem ?? "agendamento_publico", (input.observacoes ?? "").trim(), total, creditoOrigem,
-     sinalValor, sinalStatus, sinalPix],
+     sinalValor, sinalStatus, sinalPix,
+     tenant, profissional.id, input.data, fimHora, input.hora],
   );
+  if (!res.changes) return { ok: false, error: "Horário indisponível para esta profissional.", status: 409 };
   const bookingId = Number(res.lastInsertRowid);
   if (pacoteUsado) {
-    await run(
-      "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ?",
+    // Débito condicionado: dois agendamentos ao mesmo tempo não gastam o
+    // mesmo crédito. Sem crédito na hora, o horário fica avulso.
+    const debito = await run(
+      "UPDATE pacotes_clientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
       [pacoteUsado.id, tenant],
     );
+    if (!debito.changes) {
+      creditoOrigem = "avulso";
+      total = servico.price;
+      await run(
+        "UPDATE agendamentos SET credito_origem = 'avulso', total = ? WHERE id = ? AND tenant_id = ?",
+        [total, bookingId, tenant],
+      );
+    }
   }
   return {
     ok: true,
@@ -253,10 +283,13 @@ export async function cancelBooking(tenant: string, bookingId: number): Promise<
     [bookingId, tenant],
   );
   if (!booking || booking.status === "concluido" || booking.status === "cancelado") return false;
-  await run(
-    "UPDATE agendamentos SET status = 'cancelado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+  // Condicionado ao status: dois cancelamentos ao mesmo tempo devolvem o
+  // crédito do pacote uma vez só.
+  const cancelou = await run(
+    "UPDATE agendamentos SET status = 'cancelado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ? AND status NOT IN ('concluido', 'cancelado')",
     [bookingId, tenant],
   );
+  if (!cancelou.changes) return false;
   if (booking.credito_origem === "pacote") {
     const pacote = await get<{ id: number }>(
       `SELECT id FROM pacotes_clientes WHERE tenant_id = ? AND cliente_id = ?

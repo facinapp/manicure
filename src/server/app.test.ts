@@ -72,7 +72,8 @@ test("API: agendamento público cria AGD-N com termo e código", async () => {
   const { req } = setup();
   const { res, body } = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   assert.equal(res.status, 201);
-  assert.equal(body.identifier, "AGD-1");
+  // Número + sufixo aleatório de 6 (30 bits): o código não se adivinha.
+  assert.match(body.identifier, /^AGD-1-[2-9A-HJ-NP-Z]{6}$/);
   assert.equal(body.booking.status, "agendado");
   assert.equal(body.total, 35);
   assert.equal(body.booking.start_time, "08:00");
@@ -80,11 +81,11 @@ test("API: agendamento público cria AGD-N com termo e código", async () => {
   assert.equal(body.sinal_valor, 0);
   assert.equal(body.pix_payload, "");
   assert.equal(body.booking.cliente_id, undefined);
-  const meu = await req("/api/public/agendamentos/AGD-1/consultar", {
+  const meu = await req(`/api/public/agendamentos/${body.identifier}/consultar`, {
     method: "POST", body: JSON.stringify({ telefone: "(81) 99999-8888" }),
   });
   assert.equal(meu.res.status, 200);
-  assert.equal(meu.body.agendamento.identifier, "AGD-1");
+  assert.equal(meu.body.agendamento.identifier, body.identifier);
 });
 
 test("API: agendamento rejeita telefone sem DDD, termo não aceito e domingo fechado", async () => {

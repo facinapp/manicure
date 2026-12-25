@@ -14,8 +14,8 @@
  * O token só vale se foi assinado com o `jwt_secret` deste tenant e traz
  * este tenant no claim.
  */
-import { get, run } from "../db.ts";
-import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, generateJwtSecret } from "../core/cripto.ts";
+import { get, query, run } from "../db.ts";
+import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, isValidPinNovo, generateJwtSecret } from "../core/cripto.ts";
 import { tenantId, DEFAULT_TENANT } from "./tenancy.ts";
 
 export interface OwnerClaims {
@@ -23,7 +23,7 @@ export interface OwnerClaims {
   iss?: string;
 }
 
-export { isValidPin };
+export { isValidPin, isValidPinNovo };
 
 interface OwnerAuthRow {
   pin_hash: string;
@@ -66,15 +66,15 @@ export async function ownerHasPin(_c: unknown, tenant: string): Promise<boolean>
 }
 
 /**
- * Primeiro PIN do tenant piloto (`default`), só numa instalação nova, quando
- * ainda não existe nenhuma linha em `owner_auth`. Manicures de verdade nascem no
- * cadastro já com a linha criada, então nunca passam por aqui, e ninguém
- * "reserva" ou toma uma manicure criando um PIN para ela.
+ * Primeiro PIN do tenant piloto (`default`). Só o suporte cria (header
+ * `x-facin-suporte` com o FACIN_SUPORTE_TOKEN, conferido na rota): sem o
+ * segredo, um anônimo num banco sem nenhuma conta criaria o PIN do piloto.
+ * Manicures de verdade nascem no cadastro já com a linha criada, então nunca
+ * passam por aqui, e ninguém "reserva" ou toma uma manicure criando um PIN.
  */
-export async function podeCriarPrimeiroPin(tenant: string): Promise<boolean> {
-  if (tenant !== DEFAULT_TENANT) return false;
-  const any = await get<{ count: number }>("SELECT COUNT(*) as count FROM owner_auth").catch(() => null);
-  return (any?.count ?? 0) === 0;
+export async function podeCriarPrimeiroPin(tenant: string, suporte: boolean): Promise<boolean> {
+  if (tenant !== DEFAULT_TENANT || !suporte) return false;
+  return (await getOwnerAuth(tenant)) === null;
 }
 
 /**
@@ -86,12 +86,12 @@ export async function setupOwnerPin(
   _c: unknown,
   tenant: string,
   pin: string,
+  suporte = false,
 ): Promise<{ ok: boolean; status?: 400 | 404 | 409; error?: string }> {
-  if (await getOwnerAuth(tenant)) return { ok: false, status: 409, error: "O acesso desta manicure já está criado — entre com o PIN ou com a conta." };
-  if (!(await podeCriarPrimeiroPin(tenant))) {
+  if (!(await podeCriarPrimeiroPin(tenant, suporte))) {
     return { ok: false, status: 404, error: "Manicure não encontrada. Para criar a sua, faça o cadastro com e-mail e senha." };
   }
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
   const res = await run(
     "INSERT OR IGNORE INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)",
     [tenant, await hashPin(pin), generateJwtSecret()],
@@ -152,20 +152,57 @@ export async function requireOwnerStrict(
 
 /**
  * PIN de uma manicure que entrou pela conta (e-mail/Google): só com o token do
- * dono, e só quando ainda não há PIN. Trocar um PIN existente fica com o
- * suporte.
+ * dono, e só quando ainda não há PIN. PIN novo tem 6 a 8 dígitos.
  */
 export async function criarPinDaConta(
   tenant: string,
   pin: string,
 ): Promise<{ ok: boolean; status?: 400 | 409; error?: string }> {
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
   const res = await run(
     "UPDATE owner_auth SET pin_hash = ?, updated_at = datetime('now') WHERE tenant_id = ? AND pin_hash = ''",
     [await hashPin(pin), tenant],
   );
   if (!res.changes) return { ok: false, status: 409, error: "PIN já criado para esta manicure." };
   return { ok: true };
+}
+
+/**
+ * Cria ou troca o PIN do painel com o token da dona. Quando já existe PIN,
+ * pede o PIN atual OU a senha da conta: um token roubado (24 h) não vira
+ * acesso permanente trocando o PIN. Ao trocar, o segredo do token gira e
+ * todos os tokens antigos caem; volta um token novo para quem trocou.
+ */
+export async function trocarPinDoDono(
+  tenant: string,
+  dados: { pinNovo: string; pinAtual?: string; senha?: string },
+): Promise<{ ok: boolean; status?: 400 | 401 | 409; error?: string; token?: string }> {
+  if (!isValidPinNovo(dados.pinNovo)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
+  const row = await getOwnerAuth(tenant);
+  if (!row) return { ok: false, status: 409, error: "Acesso da manicure não encontrado." };
+  if (row.pin_hash) {
+    const pinAtual = String(dados.pinAtual ?? "");
+    const senha = String(dados.senha ?? "");
+    let confere = false;
+    if (pinAtual && isValidPin(pinAtual)) confere = await verifyPin(pinAtual, row.pin_hash);
+    if (!confere && senha) {
+      const contas = await query<{ senha_hash: string }>(
+        "SELECT senha_hash FROM tenant_contas WHERE tenant_id = ? AND senha_hash <> ''", [tenant],
+      );
+      for (const conta of contas) {
+        if (await verifyPin(senha, conta.senha_hash)) { confere = true; break; }
+      }
+    }
+    if (!confere) return { ok: false, status: 401, error: "Informe o PIN atual ou a senha da conta." };
+  }
+  const segredo = generateJwtSecret();
+  // Condicionado ao hash lido: duas trocas ao mesmo tempo não passam as duas.
+  const res = await run(
+    "UPDATE owner_auth SET pin_hash = ?, jwt_secret = ?, updated_at = datetime('now') WHERE tenant_id = ? AND pin_hash = ?",
+    [await hashPin(dados.pinNovo), segredo, tenant, row.pin_hash],
+  );
+  if (!res.changes) return { ok: false, status: 409, error: "O PIN mudou agora há pouco. Entre de novo e tente outra vez." };
+  return { ok: true, token: await signOwnerToken(segredo, tenant, 24 * 60 * 60) };
 }
 
 /** Decodifica o token (sem verificar) para ler o tenant — o middleware usa para escolher o tenant do pedido quando não há ?tenant= nem header; a assinatura é conferida depois, na guarda. */

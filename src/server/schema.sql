@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS tenants (
   slug_trocado_em TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
+-- Endereço que uma manicure deixou ao trocar: reservado para sempre (conta
+-- como "em uso" no cadastro e na troca). Links e QR antigos dão 404.
+CREATE TABLE IF NOT EXISTS slugs_antigos (
+  slug TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS tenant_contas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tenant_id TEXT NOT NULL,

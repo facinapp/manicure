@@ -9,7 +9,8 @@
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
+import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta, trocarPinDoDono } from "../lib/auth.ts";
+import { segredoConfere } from "./suporte.ts";
 import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking, usarPacote } from "../lib/create-booking.ts";
@@ -39,8 +40,9 @@ async function gateRecurso(c: Parameters<typeof requireOwner>[0], recurso: Recur
 
 /* ---------- PIN da dona ---------- */
 
-// Sem token, o setup só cria o primeiro PIN do piloto (`default`) numa
-// instalação nova. Uma manicure cadastrada só cria o PIN já logada na conta.
+// Sem token, o setup só cria o primeiro PIN do piloto (`default`), e só com
+// o segredo do suporte (header x-facin-suporte = FACIN_SUPORTE_TOKEN); sem
+// ele, 404. Uma manicure cadastrada só cria o PIN já logada na conta.
 ownerRoutes.post("/api/owner/setup", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
@@ -50,15 +52,40 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
     if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
     return c.json({ ok: true });
   }
+  const esperado = String((c.env as Record<string, unknown> | undefined)?.FACIN_SUPORTE_TOKEN ?? "");
+  const suporte = segredoConfere(esperado, c.req.header("x-facin-suporte") ?? "");
+  if (!suporte) {
+    return c.json({ error: "Manicure não encontrada. Para criar a sua, faça o cadastro com e-mail e senha." }, 404);
+  }
   if (await ownerHasPin(c, tenant)) {
     return c.json({ error: "PIN já criado para esta manicure — entre com o PIN." }, 409);
   }
-  const result = await setupOwnerPin(c, tenant, pin);
+  const result = await setupOwnerPin(c, tenant, pin, suporte);
   if (!result.ok) {
     if (result.status === 409) return c.json({ error: "Entre com a conta da manicure para criar o PIN." }, 401);
     return c.json({ error: result.error }, result.status ?? 400);
   }
   return c.json({ ok: true });
+});
+
+// Criar ou trocar o PIN do painel, logada. Com PIN já criado, pede o PIN
+// atual ou a senha da conta (limite de tentativas do PIN). Trocar derruba
+// os tokens antigos e devolve um novo.
+ownerRoutes.post("/api/owner/pin", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const body = await c.req.json().catch(() => null) as { pin_novo?: string; pin_atual?: string; senha?: string } | null;
+  const chaveConta = `pin:${tenant}`;
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  const result = await trocarPinDoDono(tenant, {
+    pinNovo: String(body?.pin_novo ?? ""),
+    pinAtual: body?.pin_atual ? String(body.pin_atual) : undefined,
+    senha: body?.senha ? String(body.senha) : undefined,
+  });
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
+  await limparTentativas(chaveConta);
+  return c.json({ ok: true, token: result.token, tenant });
 });
 
 ownerRoutes.post("/api/owner/login", async (c) => {
@@ -67,7 +94,7 @@ ownerRoutes.post("/api/owner/login", async (c) => {
   const chaveConta = `pin:${tenant}`;
   // Conta a tentativa ANTES de conferir o PIN, numa instrução só: uma rajada
   // em paralelo não passa do limite. Cada bloqueio seguido dobra (até 24 h),
-  // então adivinhar um PIN de 4 dígitos deixa de caber em semanas.
+  // e o teto por dia (20) segura quem espera a janela vencer.
   const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const result = await loginOwnerPin(c, tenant, String(body?.pin ?? ""));
@@ -180,7 +207,7 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
     (c.env ?? {}) as Record<string, unknown>,
     relogioPedido(c),
   );
-  if (!result.ok) return c.json({ error: result.error }, result.status === 403 ? 403 : 400);
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
   const settings = await getSettings(tenant);
   const shopName = await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
@@ -207,10 +234,13 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
       [booking.profissional_id, tenant],
     );
     const comissao = calcularComissao(booking.total, profissional?.comissao_percent ?? 0);
-    await run(
-      "UPDATE agendamentos SET status = 'concluido', forma_pagamento = ?, comissao_valor = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-      [forma, comissao, id, tenant],
+    // Condicionado ao status lido: um cancelamento ao mesmo tempo não vira
+    // conclusão (nem o contrário).
+    const mudou = await run(
+      "UPDATE agendamentos SET status = 'concluido', forma_pagamento = ?, comissao_valor = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ? AND status = ?",
+      [forma, comissao, id, tenant, booking.status],
     );
+    if (!mudou.changes) return c.json({ error: "O agendamento mudou agora há pouco. Atualize a tela." }, 409);
     await registrarConclusao(tenant, id, relogioPedido(c));
     await cancelarFilaPendente(tenant, id);
   } else if (to === "cancelado") {

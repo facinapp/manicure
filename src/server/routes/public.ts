@@ -11,6 +11,7 @@ import { tenantId, DEFAULT_TENANT } from "../lib/tenancy.ts";
 import { getSettings, horarioDoDia, isFolga, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
 import { getBookingByIdentifier, profissionalOcupada, profissionalFazServico } from "../lib/bookings.ts";
+import { codigoPublicoValido } from "../lib/identifiers.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
@@ -25,6 +26,10 @@ export const publicRoutes = new Hono();
 publicRoutes.use("/api/public/*", async (c, next) => {
   const tenant = tenantId(c);
   if (tenant !== DEFAULT_TENANT && !(await get("SELECT 1 FROM tenants WHERE tenant_id = ?", [tenant]))) {
+    // Endereço antigo (a manicure trocou): 404 com o endereço novo, para a
+    // tela levar a cliente até lá. Nada é criado no nome antigo.
+    const antigo = await get<{ tenant_id: string }>("SELECT tenant_id FROM slugs_antigos WHERE slug = ?", [tenant]);
+    if (antigo) return c.json({ error: "Esta manicure mudou de endereço.", novo_endereco: antigo.tenant_id }, 404);
     return c.json({ error: "Manicure não encontrada." }, 404);
   }
   await next();
@@ -32,12 +37,26 @@ publicRoutes.use("/api/public/*", async (c, next) => {
 
 /**
  * Limite das rotas abertas (core/limite.ts, conta antes de fazer).
- * Agendar: 10 por hora por IP em cada manicure (sem teto da manicure
- * inteira, que deixaria qualquer um travar a agenda dela de fora).
- * Consultar, cancelar e remarcar: 10 em 15 min por IP, somando tudo.
+ * Agendar: 30 por hora por IP em cada manicure, contado só depois de o
+ * pedido passar nas validações (erro de formulário e horário ocupado não
+ * pesam). Sem teto da manicure inteira, que deixaria qualquer um travar a
+ * agenda dela de fora.
+ * Consultar, cancelar e remarcar: 20 em 15 min por IP em cada manicure.
  */
 function esperaDe(chave: string, regra: typeof LIMITE_PUBLICO): Promise<number> {
   return tentar([[chave, regra]]);
+}
+
+function chaveConsulta(c: Parameters<typeof tenantId>[0]): string {
+  return `consulta:${tenantId(c)}:${ipDoPedido(c as never)}`;
+}
+
+const CODIGO_ANTIGO = "Código não reconhecido. Se o seu código é do formato antigo (sem as 6 letras no fim), fale com a manicure para cancelar ou remarcar.";
+
+/** Código do pedido em maiúsculas; `null` quando não é do formato novo. */
+function codigoDoPedido(c: { req: { param: (k: string) => string } }): string | null {
+  const codigo = String(c.req.param("id") ?? "").trim().toUpperCase();
+  return codigoPublicoValido(codigo) ? codigo : null;
 }
 
 function shopFallback(c: { env?: unknown }, tenant: string, settings: Awaited<ReturnType<typeof getSettings>>): Promise<string> {
@@ -215,8 +234,6 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
 publicRoutes.post("/api/public/agendamentos", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
-  const espera = await esperaDe(`pub:${tenant}:${ipDoPedido(c)}`, LIMITE_PUBLICO);
-  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const body = await c.req.json().catch(() => null) as {
     nome?: string; telefone?: string; email?: string; servico_id?: number;
     profissional_id?: number; data?: string; hora?: string; observacoes?: string;
@@ -267,11 +284,15 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
       // Pelo link, quem digita o telefone pode não ser a dona dele: nunca
       // renomeia a ficha nem gasta o pacote dela. A dona desconta no painel.
       publico: true,
+      antesDeGravar: async () => {
+        const espera = await esperaDe(`pub:${tenant}:${ipDoPedido(c)}`, LIMITE_PUBLICO);
+        return espera > 0 ? { error: mensagemBloqueio(espera), status: 429 } : null;
+      },
     },
     (c.env ?? {}) as Record<string, unknown>,
     relogioPedido(c),
   );
-  if (!result.ok) return c.json({ error: result.error }, result.status === 403 ? 403 : 400);
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
   const settings = await getSettings(tenant);
   const shopName = await shopFallback(c, tenant, settings);
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
@@ -303,13 +324,15 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
  * status. Telefone no corpo, fora da URL e dos logs.
  */
 publicRoutes.post("/api/public/agendamentos/:id/consultar", async (c) => {
-  const espera = await esperaDe(`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA);
+  const espera = await esperaDe(chaveConsulta(c), LIMITE_CONSULTA);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  const codigo = codigoDoPedido(c);
+  if (!codigo) return c.json({ error: CODIGO_ANTIGO }, 404);
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { telefone?: string } | null;
   const telefone = digitsOnly(body?.telefone ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
-  const booking = await getBookingByIdentifier(tenant, c.req.param("id"));
+  const booking = await getBookingByIdentifier(tenant, codigo);
   if (!booking || booking.cliente_phone !== telefone) {
     return c.json({ error: "Agendamento não encontrado." }, 404);
   }
@@ -318,10 +341,12 @@ publicRoutes.post("/api/public/agendamentos/:id/consultar", async (c) => {
 
 publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
   await ensureSeeded();
-  const espera = await esperaDe(`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA);
+  const espera = await esperaDe(chaveConsulta(c), LIMITE_CONSULTA);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  const codigo = codigoDoPedido(c);
+  if (!codigo) return c.json({ error: CODIGO_ANTIGO }, 404);
   const tenant = tenantId(c);
-  const identifier = c.req.param("id");
+  const identifier = codigo;
   const body = await c.req.json().catch(() => null) as { telefone?: string } | null;
   const telefone = digitsOnly(body?.telefone ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
@@ -338,10 +363,12 @@ publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
 
 publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   await ensureSeeded();
-  const espera = await esperaDe(`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA);
+  const espera = await esperaDe(chaveConsulta(c), LIMITE_CONSULTA);
   if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  const codigo = codigoDoPedido(c);
+  if (!codigo) return c.json({ error: CODIGO_ANTIGO }, 404);
   const tenant = tenantId(c);
-  const identifier = c.req.param("id");
+  const identifier = codigo;
   const body = await c.req.json().catch(() => null) as {
     telefone?: string; data?: string; hora?: string; profissional_id?: number;
   } | null;
@@ -382,10 +409,21 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   if (await profissionalOcupada(tenant, profissionalId, String(body!.data), hora, fimHora, booking.id)) {
     return c.json({ error: "Horário indisponível." }, 409);
   }
-  await run(
-    "UPDATE agendamentos SET scheduled_date = ?, start_time = ?, end_time = ?, profissional_id = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
-    [String(body!.data), hora, fimHora, profissionalId, booking.id, tenant],
+  // Só muda se o horário novo continua livre e o agendamento segue ativo,
+  // na mesma instrução: duas remarcações ao mesmo tempo não ocupam o mesmo horário.
+  const remarcou = await run(
+    `UPDATE agendamentos SET scheduled_date = ?, start_time = ?, end_time = ?, profissional_id = ?, updated_at = datetime('now')
+     WHERE id = ? AND tenant_id = ? AND status IN ('agendado', 'confirmado')
+       AND NOT EXISTS (
+         SELECT 1 FROM agendamentos o
+         WHERE o.tenant_id = ? AND o.profissional_id = ? AND o.scheduled_date = ? AND o.id <> ?
+           AND o.status IN ('agendado', 'confirmado', 'concluido')
+           AND o.start_time < ? AND o.end_time > ?
+       )`,
+    [String(body!.data), hora, fimHora, profissionalId, booking.id, tenant,
+     tenant, profissionalId, String(body!.data), booking.id, fimHora, hora],
   );
+  if (!remarcou.changes) return c.json({ error: "Horário indisponível." }, 409);
   await limparFilaPendente(tenant, booking.id);
   const apt = await carregarAgendamentoFila(tenant, booking.id);
   if (apt) await gerarFilaParaAgendamento(tenant, await shopFallback(c, tenant, settings), apt, settings.lembrete_janelas);
