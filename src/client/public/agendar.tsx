@@ -269,7 +269,7 @@ export function Agendar() {
         <input
           id="codigo-gestao"
           class="field"
-          placeholder="AGD-123"
+          placeholder="AGD-123-K7Q2MX"
           value={codigoGestao}
           onInput={(e) => setCodigoGestao((e.target as HTMLInputElement).value)}
         />

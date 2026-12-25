@@ -1,6 +1,6 @@
 /** Tela Ajustes — horários, antecedência, lembretes e sinal. */
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { api, setToken } from "../api";
 import { ErrBanner, ErrorState, LoadingSkeleton, OkBanner, ScreenHeader } from "./ui/states";
 
 interface DiaHorario {
@@ -222,6 +222,74 @@ export function SettingsView() {
 
       <button class="btn-primary" style={{ marginTop: 24 }} disabled={salvando} onClick={salvar}>
         {salvando ? "Salvando..." : "Salvar configurações"}
+      </button>
+
+      <PinDoPainel />
+    </div>
+  );
+}
+
+/**
+ * Criar ou trocar o PIN do painel. Com PIN já criado, pede o PIN atual ou a
+ * senha da conta. Trocar desconecta os outros aparelhos (o token antigo cai).
+ */
+function PinDoPainel() {
+  const [pinNovo, setPinNovo] = useState("");
+  const [pinAtual, setPinAtual] = useState("");
+  const [senha, setSenha] = useState("");
+  const [erro, setErro] = useState("");
+  const [ok, setOk] = useState("");
+  const [salvando, setSalvando] = useState(false);
+
+  async function trocar() {
+    setErro("");
+    setOk("");
+    if (!/^\d{6,8}$/.test(pinNovo)) {
+      setErro("O PIN novo precisa ter de 6 a 8 números.");
+      return;
+    }
+    setSalvando(true);
+    try {
+      const d = await api<{ token: string; tenant: string }>("POST", "/api/owner/pin", {
+        pin_novo: pinNovo, pin_atual: pinAtual || undefined, senha: senha || undefined,
+      });
+      setToken(d.token, d.tenant);
+      setPinNovo("");
+      setPinAtual("");
+      setSenha("");
+      setOk("PIN salvo. Os outros aparelhos precisam entrar de novo.");
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <div>
+      <h3 style={{ fontSize: 18, margin: "32px 0 12px" }}>PIN do painel</h3>
+      <p style={{ margin: "0 0 12px", color: "var(--color-text-muted)", fontSize: 14, lineHeight: 1.45 }}>
+        De 6 a 8 números. Para trocar um PIN que já existe, informe o PIN atual ou a senha da conta.
+      </p>
+      <ErrBanner mensagem={erro} />
+      <OkBanner mensagem={ok} />
+      <label class="label" htmlFor="cfg-pin-atual">PIN atual (se já tiver)</label>
+      <input
+        id="cfg-pin-atual" class="field" type="password" inputMode="numeric" autoComplete="current-password" maxLength={8}
+        value={pinAtual} onInput={(e) => setPinAtual((e.target as HTMLInputElement).value)}
+      />
+      <label class="label" htmlFor="cfg-pin-senha" style={{ marginTop: 12 }}>Ou a senha da conta</label>
+      <input
+        id="cfg-pin-senha" class="field" type="password" autoComplete="current-password"
+        value={senha} onInput={(e) => setSenha((e.target as HTMLInputElement).value)}
+      />
+      <label class="label" htmlFor="cfg-pin-novo" style={{ marginTop: 12 }}>PIN novo</label>
+      <input
+        id="cfg-pin-novo" class="field" type="password" inputMode="numeric" autoComplete="new-password" maxLength={8}
+        value={pinNovo} onInput={(e) => setPinNovo((e.target as HTMLInputElement).value)}
+      />
+      <button class="btn-primary" style={{ marginTop: 16 }} disabled={salvando} onClick={trocar}>
+        {salvando ? "Salvando..." : "Salvar PIN"}
       </button>
     </div>
   );
